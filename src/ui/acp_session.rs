@@ -44,7 +44,7 @@ pub struct ElicitationView {
 /// Snapshot the view-model from session state.
 pub fn view(
     rows: &[UpdateRow],
-    status: StatusMark,
+    mut status: StatusMark,
     session_id: Option<&str>,
     gate: &PendingGate,
 ) -> PaneView {
@@ -67,7 +67,7 @@ pub fn view(
                 fields: request
                     .fields
                     .iter()
-                    .map(|f| (f.name.clone(), f.prompt.clone()))
+                    .map(|f| (f.name.clone(), f.label.clone()))
                     .collect(),
             });
         }
@@ -169,7 +169,8 @@ mod tests {
                 title: Some("Branch name".into()),
                 fields: vec![ElicitField {
                     name: "branch".into(),
-                    prompt: "branch name for the PR".into(),
+                    label: "branch name for the PR".into(),
+                    placeholder: Some("acp/...".into()),
                 }],
             },
         };

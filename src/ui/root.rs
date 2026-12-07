@@ -4386,6 +4386,9 @@ fn route_title(s: &Snapshot, route: &Route) -> (Option<&'static str>, String) {
         Route::Workspace(id) => (Some("Agents' workspaces"), s.workspaces.iter().find(|w| &w.id == id).map(|w| w.name.clone()).unwrap_or_else(|| id.clone())),
         Route::Settings => (None, "Settings".into()),
         Route::About => (None, "About".into()),
+        // ACP session pane (Phase 1.2, work_cb1f4d6409): the cockpit gate
+        // surface Father ordered.
+        Route::AcpChat => (Some("Andrew"), "ACP session".into()),
         Route::Shared(_) => (Some("Shared with you"), "Session".into()),
         Route::Github => (None, "GitHub".into()),
         Route::GithubRepo(name) => (Some("GitHub"), name.clone()),
@@ -4518,4 +4521,41 @@ fn tree_row(theme: &Theme, row: AnyElement, indent: f32, rails: &[usize], elbow:
                 .into_any_element()
         }))
         .into_any_element()
+}
+
+// ACP session pane (Phase 1.2, work_cb1f4d6409): draws the acp_session
+// view-model — rows in agent order, tool-call cards collapsed, status mark,
+// permission modal and elicitation form markers. Logic-only snapshot; the
+// session controller lives in acp::session and is never answered here
+// (never-auto-answer rule, brief lesson 2).
+impl Root {
+    pub(super) fn render_acp_chat(&mut self, cx: &mut Context<Self>) -> AnyElement {
+        use crate::acp::session::{PendingGate, StatusMark};
+        use crate::ui::acp_session;
+        let theme = cx.theme();
+        let pane = acp_session::view(&[], StatusMark::Idle, None, &PendingGate::None);
+        let status_line = match pane.status {
+            StatusMark::Idle => "idle",
+            StatusMark::Running => "running",
+            StatusMark::AwaitingPermission => "awaiting permission",
+            StatusMark::Failed => "failed",
+            StatusMark::FinishedUnseen => "finished",
+        };
+        let mut col = div().flex().flex_col().gap(px(6.)).mx(px(29.)).mt(px(9.));
+        col = col.child(
+            div().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(format!("ACP session · {status_line}")),
+        );
+        for row in &pane.rows {
+            col = col.child(
+                div().text_size(px(12.5)).font_family(mono_font()).text_color(theme.text).child(acp_session::render_row_text(row)),
+            );
+        }
+        if pane.modal.is_some() {
+            col = col.child(div().text_size(px(13.)).text_color(theme.success).child("Permission needed — choose an option."));
+        }
+        if pane.form.is_some() {
+            col = col.child(div().text_size(px(13.)).text_color(theme.success).child("Elicitation — fill in the agent's fields."));
+        }
+        col.into_any_element()
+    }
 }
