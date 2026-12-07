@@ -311,6 +311,11 @@ pub enum Route {
     ValleyItem(String),
     /// A conversation with Andrew, opened from a context (machine page).
     AndrewChat(String),
+    /// A live ACP cockpit session pane (Phase 1.2, work_cb1f4d6409):
+    /// ordered updates, tool-call cards, plan, permission modal,
+    /// elicitation form. WHY: Father's order 7 Dec 2026 ('yes get it
+    /// underway'); work_cb1f4d6409.
+    AcpChat,
     /// One command on several machines.
     Run,
     /// Commands and agent sessions that run on machines at set times.
@@ -630,6 +635,11 @@ pub struct Root {
     // team) and the last execute turn's task graph for the session it ran
     // on (Father, 17 Nov 2026: "1st class control panel and chat agent").
     pub(super) andrew_chat_exec: bool,
+    /// Snapshot of the ACP session pane for Route::AcpChat, refreshed each
+    /// draw from acp::session state (declared-work discipline
+    /// work_fb464e49b9: the pane is a view, gate answers come only from
+    /// Father's explicit click).
+    pub(super) acp_pane: bool,
     pub(super) andrew_graph: Option<(String, Vec<crate::valley::ChatNode>)>,
     /// A turn is in flight on this session key: the composer shows Stop
     /// (interrupt) and the transcript polls live until it lands.
@@ -923,6 +933,7 @@ impl Root {
             andrew_read: None,
             andrew_text: None,
             andrew_chat_exec: false,
+            acp_pane: false,
             andrew_graph: None,
             andrew_flight: None,
             andrew_prefill: None,
@@ -4101,6 +4112,7 @@ impl Root {
             Route::ValleyScene => self.render_valley_scene(cx),
             Route::ValleyItem(id) => self.render_valley_item(&id, cx),
             Route::AndrewChat(key) => self.render_andrew_chat(&key, cx),
+            Route::AcpChat => self.render_acp_chat(cx),
             Route::Run => self.render_run(window, cx),
             Route::Schedules => self.render_schedules(window, cx),
             Route::Machine(id) => self.render_machine(&id, cx),

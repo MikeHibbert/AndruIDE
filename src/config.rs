@@ -708,15 +708,11 @@ pub struct ShareSettings {
     pub name: String,
 }
 
-/// The Valley connection (`[settings.valley]`): where the Valley page reads
-/// Andrew's work board (see crate::valley). An empty field falls back to the
-/// ANDRUIDE_VALLEY_* environment variables, then to the defaults
-/// (`http://localhost:8001`, no Basic auth).
-#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
-#[serde(default)]
 /// ACP client-host settings (`[settings.acp]`, Phase 1.2, work_cb1f4d6409):
 /// the agent command to spawn and the last session id, so a restart resumes
-/// through session/load instead of starting fresh (the brief's lifecycle rule).
+/// through session/load instead of starting fresh (the brief's lifecycle rule,
+/// work_cb1f4d6409). A custom Default impl (below) seeds the agent command
+/// from spawn::AgentSettings' docker-exec default.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct AcpHostSettings {
@@ -732,12 +728,18 @@ pub struct AcpHostSettings {
 impl Default for AcpHostSettings {
     fn default() -> Self {
         AcpHostSettings {
-            agent_command: crate::acp::spawn::AgentSettings::default().command,
+            agent_command: crate::acp::spawn::AgentSettings::default().command.join(" "),
             session_id: None,
         }
     }
 }
 
+/// The Valley connection (`[settings.valley]`): where the Valley page reads
+/// Andrew's work board (see crate::valley). An empty field falls back to the
+/// ANDRUIDE_VALLEY_* environment variables, then to the defaults
+/// (`http://localhost:8001`, no Basic auth).
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
 pub struct ValleySettings {
     /// Base of Andrew's UI proxy (`http://localhost:8001`).
     pub base_url: String,

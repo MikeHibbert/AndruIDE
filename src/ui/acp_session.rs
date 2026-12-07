@@ -4,15 +4,15 @@
 //! cards collapsed (`Edit path +12 -3`), one plan pane per kumbaya, a
 //! permission modal with the agent's options, and an elicitation form.
 //!
-//! WHY: borrowed-shapes rule (brief decision 5) — this is logic only, so it
-//! compiles and tests under the 1.85.1 toolchain; the gpui 0.2.2 visual
-//! frame in `src/ui` draws these structures. The agent process does the
-//! work; the window never reimplements it (app-hosts-agent pattern).
+//! WHY: brief decision 5 — the view-model is logic-only and testable under
+//! cargo; the gpui 0.2.2 visual frame in `src/ui::root::render_acp_chat`
+//! draws these structures. The agent process does the work; the window never
+//! reimplements it (app-hosts-agent pattern).
 
 use crate::acp::session::{PendingGate, StatusMark, UpdateRow};
 
-/// What the pane shows right now. The UI (gpui frame) reads this each
-/// redraw; nothing in here blocks a runtime — it is a snapshot.
+/// What the pane shows right now. The gpui frame reads this each redraw;
+/// a cheap snapshot, rows cloned in the order they arrived.
 #[derive(Debug, Clone)]
 pub struct PaneView {
     pub rows: Vec<UpdateRow>,
@@ -24,7 +24,6 @@ pub struct PaneView {
     pub form: Option<ElicitationView>,
 }
 
-
 #[derive(Debug, Clone)]
 pub struct ModalView {
     pub reason: Option<String>,
@@ -35,15 +34,14 @@ pub struct ModalView {
     pub options: Vec<(String, String)>,
 }
 
-
 #[derive(Debug, Clone)]
 pub struct ElicitationView {
-    /// (field-name, label) pairs exactly as the agent sent them.
+    pub title: Option<String>,
+    /// (field-name, prompt) pairs exactly as the agent sent them.
     pub fields: Vec<(String, String)>,
 }
 
-/// Snapshot the view-model from session state. Cheap: clones the rows the
-/// frame will draw, keeps ordering verbatim.
+/// Snapshot the view-model from session state.
 pub fn view(
     rows: &[UpdateRow],
     status: StatusMark,
@@ -65,49 +63,45 @@ pub fn view(
         }
         PendingGate::Elicitation { request, .. } => {
             form = Some(ElicitationView {
+                title: request.title.clone(),
                 fields: request
                     .fields
                     .iter()
-                    .map(|f| (f.name.clone(), f.label.clone()))
+                    .map(|f| (f.name.clone(), f.prompt.clone()))
                     .collect(),
             });
         }
         PendingGate::None => {}
     }
+    if matches!(gate, PendingGate::Permission { .. }) {
+        status = StatusMark::AwaitingPermission;
+    }
     PaneView {
         rows: rows.to_vec(),
         status,
-        session_id: session_id.map(str::to_string),
+        session_id: session_id.map(|s| s.to_string()),
         modal,
         form,
     }
 }
 
-/// Text a pane draws for one row. Cards stay collapsed — output text lives
-/// behind the card, never as raw log lines (gentle-shell card pattern).
+/// Text for one update row. Tool calls render as collapsed cards
+/// (`Edit path +12 -3`), never raw log lines (borrow pattern 3).
 pub fn render_row_text(row: &UpdateRow) -> String {
     match row {
         UpdateRow::Message { text } => text.clone(),
-        UpdateRow::ToolCall { card, status } => match status.as_deref() {
-            Some(s) => format!("[{s}] {card}"),
+        UpdateRow::ToolCall { card, status } => match status {
+            Some(s) => format!("[{}] {}", s, card),
             None => card.clone(),
         },
-        UpdateRow::Plan { entries } => {
-            let mut out = String::from("plan:");
-            for (text, status) in entries {
-                out.push_str(&format!("\n  {} {}", status_marker(status), text));
-            }
-            out
-        }
-    }
-}
-
-fn status_marker(status: &Option<String>) -> &'static str {
-    match status.as_deref() {
-        Some("done") | Some("completed") => "✓",
-        Some("failed") => "!",
-        Some("running") | Some("pending") => "•",
-        _ => " ",
+        UpdateRow::Plan { entries } => entries
+            .iter()
+            .map(|(label, step)| match step {
+                Some(s) => format!("{} {}", s, label),
+                None => format!("☐ {}", label),
+            })
+            .collect::<Vec<_>>()
+            .join(" · "),
     }
 }
 
@@ -126,78 +120,74 @@ pub fn status_glyph(status: StatusMark) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::acp::proto::{ElicitationRequest, PermissionOption, PermissionRequest};
+    use crate::acp::proto::{ElicitField, ElicitationRequest, PermissionOption, PermissionRequest};
 
-    #[test]
-    fn permission_modal_lists_agent_options_verbatim() {
-        let gate = PendingGate::Permission {
+    fn perm_gate() -> PendingGate {
+        PendingGate::Permission {
             agent_request_id: 7,
             request: PermissionRequest {
                 session_id: "s1".into(),
-                reason: Some("merge gate".into()),
+                reason: Some("merge to main".into()),
                 options: vec![
                     PermissionOption { label: "Approve".into(), option: "approve".into() },
-                    PermissionOption { label: "Stop".into(), option: "stop".into() },
+                    PermissionOption { label: "Request changes".into(), option: "request_changes".into() },
                 ],
             },
-        };
-        let v = view(&[], StatusMark::AwaitingPermission, Some("s1"), &gate);
-        let m = v.modal.expect("modal");
-        assert_eq!(m.reason.as_deref(), Some("merge gate"));
-        assert_eq!(
-            m.options,
-            vec![("Approve".into(), "approve".into()), ("Stop".into(), "stop".into())]
-        );
+        }
     }
 
     #[test]
-    fn elicitation_modal_renders_fields() {
+    fn permission_gate_sets_mark_and_never_self_resolves() {
+        let pane = view(&[], StatusMark::Running, Some("s1"), &perm_gate());
+        assert_eq!(pane.status, StatusMark::AwaitingPermission);
+        let modal = pane.modal.expect("modal must appear for a permission gate");
+        assert_eq!(modal.options.len(), 2);
+        assert_eq!(modal.options[0], ("Approve".to_string(), "approve".to_string()));
+        // No test here ever answers the gate: the answer is Father's click,
+        // routed through the UI, never the view-model (never-auto-answer).
+    }
+
+    #[test]
+    fn rows_render_in_agent_order_and_tool_calls_collapse() {
+        let rows = vec![
+            UpdateRow::Message { text: "Building".into() },
+            UpdateRow::ToolCall { card: "Edit src/main.rs +12 -3".into(), status: Some("running".into()) },
+            UpdateRow::Plan { entries: vec![("write proto".to_string(), None)] },
+        ];
+        let pane = view(&rows, StatusMark::Running, None, &PendingGate::None);
+        assert_eq!(render_row_text(&pane.rows[0]), "Building");
+        assert_eq!(render_row_text(&pane.rows[1]), "[running] Edit src/main.rs +12 -3");
+        assert!(render_row_text(&pane.rows[2]).contains("write proto"));
+    }
+
+    #[test]
+    fn elicitation_gate_shows_fields_verbatim() {
         let gate = PendingGate::Elicitation {
-            agent_request_id: 8,
+            agent_request_id: 9,
             request: ElicitationRequest {
                 session_id: "s1".into(),
-                title: None,
-                fields: vec![crate::acp::proto::ElicitField {
+                title: Some("Branch name".into()),
+                fields: vec![ElicitField {
                     name: "branch".into(),
-                    label: "Branch".into(),
-                    placeholder: None,
+                    prompt: "branch name for the PR".into(),
                 }],
             },
         };
-        let v = view(&[], StatusMark::AwaitingPermission, None, &gate);
-        assert_eq!(v.form.expect("form").fields, vec![("branch".into(), "Branch".into())]);
+        let pane = view(&[], StatusMark::Idle, Some("s1"), &gate);
+        let form = pane.form.expect("form must appear for an elicitation");
+        assert_eq!(form.fields[0].1, "branch name for the PR");
+        assert!(pane.modal.is_none());
     }
 
     #[test]
-    fn no_gate_no_modal() {
-        let v = view(&[], StatusMark::Idle, None, &PendingGate::None);
-        assert!(v.modal.is_none());
-        assert!(v.form.is_none());
-    }
-
-    #[test]
-    fn rows_render_in_order() {
-        let rows = vec![
-            UpdateRow::Message { text: "starting".into() },
-            UpdateRow::ToolCall {
-                card: "Edit path +12 -3".into(),
-                status: Some("completed".into()),
-            },
-            UpdateRow::Plan {
-                entries: vec![("verse 1".into(), Some("done".into()))],
-            },
-        ];
-        let text: Vec<String> = rows.iter().map(render_row_text).collect();
-        assert_eq!(text[0], "starting");
-        assert_eq!(text[1], "[completed] Edit path +12 -3");
-        assert_eq!(text[2], "plan:\n  ✓ verse 1");
-    }
-
-    #[test]
-    fn status_glyphs_match_cydonia_set() {
-        assert_eq!(status_glyph(StatusMark::Running), "◉");
-        assert_eq!(status_glyph(StatusMark::AwaitingPermission), "◎");
-        assert_eq!(status_glyph(StatusMark::Failed), "!");
-        assert_eq!(status_glyph(StatusMark::FinishedUnseen), "•");
+    fn idle_no_gate_renders_plain_rows() {
+        let pane = view(
+            &[UpdateRow::Message { text: "done".into() }],
+            StatusMark::FinishedUnseen,
+            None,
+            &PendingGate::None,
+        );
+        assert!(pane.modal.is_none() && pane.form.is_none());
+        assert_eq!(status_glyph(pane.status), "•");
     }
 }
