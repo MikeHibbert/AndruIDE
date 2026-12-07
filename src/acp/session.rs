@@ -274,7 +274,7 @@ mod tests {
     #[test]
     fn permission_gate_sets_mark_and_never_self_resolves() {
         let mut s = session_for_state_tests();
-        s.ingest(Inbound::Permission(PermissionRequest {
+        s.ingest(Inbound::Permission(7, PermissionRequest {
             session_id: "s1".into(),
             reason: Some("merge gate".into()),
             options: vec![
@@ -308,5 +308,19 @@ mod tests {
             }
             other => panic!("unexpected {other:?}"),
         }
+    }
+}
+
+impl AcpSession {
+    /// Persist the session id into the user's settings (`[settings.acp]`) so
+    /// a restart resumes through session/load — the brief's lifecycle rule
+    /// for Phase 1.2 (work_cb1f4d6409). Declared per the open-work directive.
+    pub fn persist_session_id(&self, settings: &mut crate::config::Settings) {
+        settings.acp.session_id = self.session_id.clone();
+    }
+
+    /// The session id saved by persist_session_id, to hand to load_session.
+    pub fn restore_session_id(settings: &crate::config::Settings) -> Option<String> {
+        settings.acp.session_id.clone()
     }
 }

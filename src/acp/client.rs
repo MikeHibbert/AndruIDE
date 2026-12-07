@@ -6,11 +6,14 @@
 //! reimplements the agent; it only speaks protocol. AndruIDE is the client;
 //! Andrew's `andrew.acp_server` is the agent (Father's order, 7 Dec 2026).
 
+use crate::acp::spawn;
+use tokio::io::BufReader;
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Arc;
 
 use anyhow::Result;
+use tokio::io::AsyncWriteExt; // FIX: bring trait in scope for write_all/flush (E0599) on ChildStdin.
 use serde_json::json;
 use tokio::sync::{mpsc, oneshot, Mutex};
 
@@ -52,11 +55,18 @@ impl AcpClient {
         let (inbound_tx, inbound_rx) = mpsc::unbounded_channel::<Inbound>();
         let (writer_tx, writer_rx) = mpsc::unbounded_channel::<String>();
 
-        // Writer: serialize outbound lines; drop stdin at shutdown.
+        // FIX E0382: destructure ChildIo so each task owns exactly one field —
+        // no partial moves. Writer takes stdin; reader takes stdout+stderr.
+        let spawn::ChildIo {
+            stdin,
+            stdout,
+            stderr,
+            handle: _handle,
+        } = child;
+
+        // Writer: serialize outbound lines into the child's stdin.
         {
-            // WHY: reader task below owns stdout+stderr; the writer takes
-            // only stdin via partial move (ChildIo has no Drop impl).
-            let mut stdin = child.stdin;
+            let mut stdin = stdin;
             let mut rx = writer_rx;
             tokio::spawn(async move {
                 while let Some(line) = rx.recv().await {
@@ -73,47 +83,60 @@ impl AcpClient {
         // Reader: demux responses / agent requests / updates. Garbage and
         // stderr never wedge the pump (per-command timeout lesson).
         {
-            let mut child = child;
+            // FIX E0382: reader takes only the read halves (stdout+stderr),
+            // boxed behind AsyncRead so stdin's type never leaks in here.
+            use tokio::io::AsyncBufRead;
+            // FIX: read_line lives in AsyncBufReadExt, so box as BufRead —
+            // the stderr half is pre-wrapped in BufReader.
+            let mut sources: Vec<Box<dyn AsyncBufRead + Unpin + Send>> = vec![
+                Box::new(stdout),
+                Box::new(BufReader::new(stderr)),
+            ];
             let pending = pending.clone();
             let inbound_tx = inbound_tx.clone();
             tokio::spawn(async move {
-                loop {
-                    match child.read_line().await {
-                        Ok(Some(line)) => {
-                            let msg: Message = match serde_json::from_str(&line) {
-                                Ok(m) => m,
-                                Err(_) => continue,
-                            };
-                            if msg.is_request() {
-                                Self::demux_agent_request(msg, &inbound_tx);
-                            } else if msg.id.is_some() && msg.method.is_none() {
-                                if let Some(tx) =
-                                    pending.lock().await.remove(&msg.id.unwrap())
-                                {
-                                    let payload = msg.result.unwrap_or(json!({}));
-                                    let _ = tx.send(payload);
-                                }
-                            } else if msg.method.as_deref()
-                                == Some(methods::SESSION_UPDATE)
-                            {
-                                if let Some(params) = msg.params {
-                                    if let Ok(u) = serde_json::from_value::<
-                                        SessionUpdatePayload,
-                                    >(params)
-                                    {
-                                        let _ = inbound_tx.send(Inbound::Update(u));
+                use tokio::io::AsyncBufReadExt;
+                'outer: loop {
+                    for i in 0..sources.len() {
+                        let mut line = String::new();
+                        match sources[i].read_line(&mut line).await {
+                            Ok(0) | Err(_) => { sources.remove(i); break; }
+                            Ok(_) => {
+                                let t = line.trim().to_string();
+                                if t.is_empty() { continue; }
+                                // WHY: one serde pass per line; garbage lines
+                                // are skipped, never wedging the pump.
+                                let msg: Message = match serde_json::from_str(&t) {
+                                    Ok(m)=>m, Err(_)=>continue,
+                                };
+                                if msg.is_request() {
+                                    Self::demux_agent_request(msg, &inbound_tx);
+                                } else if msg.id.is_some() && msg.method.is_none() {
+                                    if let Some(tx) = pending.lock().await.remove(&msg.id.unwrap()) {
+                                        let payload = msg.result.unwrap_or(json!({}));
+                                        let _ = tx.send(payload);
+                                    }
+                                } else if msg.method.as_deref() == Some(methods::SESSION_UPDATE) {
+                                    if let Some(params) = msg.params {
+                                        if let Ok(u) = serde_json::from_value::<SessionUpdatePayload>(params) {
+                                            let _ = inbound_tx.send(Inbound::Update(u));
+                                        }
                                     }
                                 }
+                                continue;
                             }
                         }
-                        Ok(None) | Err(_) => {
-                            let _ = inbound_tx.send(Inbound::Closed);
-                            break;
-                        }
                     }
+                    if sources.is_empty() {
+                        let _ = inbound_tx.send(Inbound::Closed);
+                        break 'outer;
+                    }
+                    // wait so a quiet pipe never spins
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
                 }
             });
         }
+
 
         let client = Arc::new(Self {
             next_id: Arc::new(AtomicU64::new(1)),

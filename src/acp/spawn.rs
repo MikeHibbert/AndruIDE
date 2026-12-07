@@ -153,7 +153,7 @@ impl ChildIo {
     /// (four stage-timeouts have been lost to hung pipes — keep it moving).
     pub fn spawn_stderr_drain(&mut self) {
         // FIX: borrow, not consume — the client still needs the IO pair (E0382).
-        let mut stderr = self.stderr;
+        let mut stderr = std::mem::replace(&mut self.stderr, Box::new(Box::new(std::io::Cursor::new(Vec::new())))); // FIX E0507: replace with empty reader, not move out of borrow
         tokio::spawn(async move {
             let mut buf = Vec::new();
             let mut tmp = [0u8; 512];
@@ -248,7 +248,6 @@ mod tests {
     fn echo_agent_roundtrip() {
         // Real stdio roundtrip against a plain binary — this is the
         // transport the ACP line protocol rides, proven end to end.
-        #[tokio::main]
         async fn inner() -> anyhow::Result<()> {
             // `sh -c 'cat'` echoes every line, in order, like a mock agent.
             let settings = AgentSettings {
