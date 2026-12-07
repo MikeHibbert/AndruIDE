@@ -1,0 +1,312 @@
+//! ACP session state and lifecycle: new / load / prompt / cancel over the
+//! client, updates rendered in order, and Father's decision delivered through
+//! a modal — never auto-answered (declared-work discipline; gentle-shell
+//! lesson 2 inverted).
+//!
+//! WHY: Phase 1.2, work_cb1f4d6409. The session id IS the hub chat session
+//! id (no second identity) and is persisted in project config so a restart
+//! resumes via session/load.
+
+use std::sync::Arc;
+
+use anyhow::Result;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+use tokio::sync::Mutex;
+
+use crate::acp::client::{AcpClient, Inbound};
+use crate::acp::proto::{
+    methods, ElicitationRequest, PermissionOption, PermissionRequest, ToolCallUpdate,
+};
+
+/// Persisted per project: the only key the ACP lifecycle needs to resume.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+pub struct ProjectAcpState {
+    /// Hub chat session id — also the ACP session id.
+    pub session_id: Option<String>,
+}
+
+/// A row in the session pane, in the order the agent sent it.
+#[derive(Debug, Clone)]
+pub enum UpdateRow {
+    Message { text: String },
+    /// Tool-call card: collapsed `Edit path +12 -3`, not raw log output.
+    ToolCall { card: String, status: Option<String> },
+    /// Plan pane rows (kumbaya verses on Andrew's side).
+    Plan { entries: Vec<(String, Option<String>)> },
+}
+
+/// Status marks (Cydonia set): running orb, permission ring, failure '!',
+/// finished-unseen dot.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StatusMark {
+    Idle,
+    Running,
+    AwaitingPermission,
+    Failed,
+    FinishedUnseen,
+}
+
+/// What Father must answer, held until his click arrives. The gate NEVER
+/// self-resolves: an RPC input is not a live human decision.
+#[derive(Debug, Clone)]
+pub enum PendingGate {
+    /// `agent_request_id` is the JSON-RPC id the agent gave this request:
+    /// Father's click routes back via `client.respond_to_agent` with it
+    /// (never auto-answered — gentle-shell lesson 2, 7 Dec 2026 brief).
+    Permission { agent_request_id: u64, request: PermissionRequest },
+    Elicitation { agent_request_id: u64, request: ElicitationRequest },
+    None,
+}
+
+/// Session controller the UI talks to.
+pub struct AcpSession {
+    client: Arc<AcpClient>,
+    session_id: Option<String>,
+    pub rows: Vec<UpdateRow>,
+    pub status: StatusMark,
+    pub gate: PendingGate,
+}
+
+impl AcpSession {
+    /// Spawn the agent and bring up a session. Preflight runs first.
+    pub async fn start(settings: crate::acp::spawn::AgentSettings) -> Result<Arc<Mutex<AcpSession>>> {
+        crate::acp::spawn::validate(&settings)?;
+        let mut child = crate::acp::spawn::spawn(&settings).await?;
+        // FIX: spawn_stderr_drain previously consumed the child (E0382); it
+        // now borrows, so drain then hand the IO pair to the client.
+        child.spawn_stderr_drain();
+        let (client, mut inbound) = AcpClient::start(child);
+        let this = Arc::new(Mutex::new(AcpSession {
+            client,
+            session_id: None,
+            rows: Vec::new(),
+            status: StatusMark::Idle,
+            gate: PendingGate::None,
+        }));
+        // Pump inbound into session state until the channel closes. The
+        // session keeps the session id; the UI polls `rows`/`status`/`gate`.
+        let weak = Arc::downgrade(&this);
+        tokio::spawn(async move {
+            while let Some(ev) = inbound.recv().await {
+                let Some(this) = weak.upgrade() else { break };
+                if this.lock().await.ingest(ev) {
+                    break;
+                }
+            }
+        });
+        Ok(this)
+    }
+
+    /// True = keep pumping; false = inbound channel closed.
+    fn ingest(&mut self, ev: Inbound) -> bool {
+        match ev {
+            Inbound::Update(u) => self.push_update(u),
+            Inbound::Permission(agent_id, r) => {
+                self.gate = PendingGate::Permission { agent_request_id: agent_id, request: r };
+                self.status = StatusMark::AwaitingPermission;
+            }
+            Inbound::Elicitation(agent_id, r) => {
+                self.gate = PendingGate::Elicitation { agent_request_id: agent_id, request: r };
+                self.status = StatusMark::AwaitingPermission;
+            }
+            Inbound::Closed => {
+                self.status = StatusMark::FinishedUnseen;
+                return false;
+            }
+        }
+        true
+    }
+
+    fn push_update(&mut self, u: crate::acp::proto::SessionUpdatePayload) {
+        match u.session_update.as_str() {
+            "agent_message_chunk" => match self.rows.last_mut() {
+                Some(UpdateRow::Message { text }) => text.push_str(&u.text.unwrap_or_default()),
+                _ => self.rows.push(UpdateRow::Message { text: u.text.unwrap_or_default() }),
+            },
+            "tool_call" => {
+                if let Some(t) = u.tool {
+                    self.rows.push(UpdateRow::ToolCall {
+                        card: tool_card(&t),
+                        status: t.status,
+                    });
+                }
+            }
+            "plan" => {
+                if let Some(p) = u.plan {
+                    self.rows.push(UpdateRow::Plan {
+                        entries: p.entries.into_iter().map(|e| (e.text, e.status)).collect(),
+                    });
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub async fn new_session(&mut self) -> Result<String> {
+        let v = self.client.send_wait(methods::SESSION_NEW, json!({})).await?;
+        let id = v
+            .get("sessionId")
+            .and_then(|s| s.as_str())
+            .unwrap_or_default()
+            .to_string();
+        self.session_id = Some(id.clone());
+        self.status = StatusMark::Idle;
+        Ok(id)
+    }
+
+    pub async fn load_session(&mut self, id: &str) -> Result<()> {
+        self.client
+            .send_wait(methods::SESSION_LOAD, json!({ "sessionId": id }))
+            .await?;
+        self.session_id = Some(id.to_string());
+        self.status = StatusMark::Idle;
+        Ok(())
+    }
+
+    pub async fn prompt(&mut self, text: &str) -> Result<()> {
+        self.status = StatusMark::Running;
+        self.client
+            .notify(
+                methods::SESSION_PROMPT,
+                json!({ "sessionId": self.session_id, "text": text }),
+            )?;
+        Ok(())
+    }
+
+    pub async fn cancel(&mut self) -> Result<()> {
+        if let Some(id) = self.session_id.clone() {
+            self.client
+                .notify(methods::SESSION_CANCEL, json!({ "sessionId": id }))?;
+        }
+        self.status = StatusMark::Idle;
+        Ok(())
+    }
+
+    /// Father's click on the permission modal: the only path an answer
+    /// travels. Authority stays in the valley — no second permission brain.
+    pub fn answer_permission(&mut self, option: &str) {
+        if let PendingGate::Permission { agent_request_id, request } = self.gate.clone() {
+            if let Some(chosen) = request.options.iter().find(|o| o.option == option) {
+                // WHY: deliver Father's EXPLICIT choice only — never auto-answer (gentle-shell lesson 2; declared-work discipline work_fb464e49b9).
+                let _ = self.client.respond_to_agent(
+                    agent_request_id,
+                    serde_json::json!({ "option": chosen.option, "label": chosen.label }),
+                );
+            }
+            self.gate = PendingGate::None;
+            self.status = StatusMark::Running;
+        }
+    }
+
+    /// Father's form-submitted answer on the elicitation form.
+    pub fn answer_elicitation_values(&mut self, values: serde_json::Value) {
+        if let PendingGate::Elicitation { agent_request_id, .. } = self.gate.clone() {
+            let _ = self.client.respond_to_agent(agent_request_id, values); // WHY: Father's click is the only path back (gentle-shell lesson 2; work_fb464e49b9).
+            self.gate = PendingGate::None;
+            self.status = StatusMark::Running;
+        }
+    }
+
+    pub fn session_id(&self) -> Option<&str> {
+        self.session_id.as_deref()
+    }
+}
+
+/// Card text for a tool call: `Edit path +12 -3`, collapsed output only.
+fn tool_card(t: &ToolCallUpdate) -> String {
+    match &t.summary {
+        Some(s) => format!("{} {s}", t.name).trim().to_string(),
+        None => t.name.clone(),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    fn session_for_state_tests() -> AcpSession {
+        AcpSession {
+            client: AcpClient::state_stub(),
+            session_id: None,
+            rows: Vec::new(),
+            status: StatusMark::Idle,
+            gate: PendingGate::None,
+        }
+    }
+
+    fn make_session_json(payload: serde_json::Value) -> crate::acp::proto::SessionUpdatePayload {
+        serde_json::from_value(payload).unwrap()
+    }
+
+    #[test]
+    fn chunks_join_into_one_message() {
+        let mut s = session_for_state_tests();
+        s.push_update(make_session_json(json!({
+            "sessionUpdate": "agent_message_chunk", "text": "hello "
+        })));
+        s.push_update(make_session_json(json!({
+            "sessionUpdate": "agent_message_chunk", "text": "world"
+        })));
+        match s.rows.last() {
+            Some(UpdateRow::Message { text }) => assert_eq!(text, "hello world"),
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn tool_call_card() {
+        let mut s = session_for_state_tests();
+        s.push_update(make_session_json(json!({
+            "sessionUpdate": "tool_call",
+            "tool": {"name": "Edit", "status": "completed", "summary": "path +12 -3"}
+        })));
+        match s.rows.last() {
+            Some(UpdateRow::ToolCall { card, status }) => {
+                assert_eq!(card, "Edit path +12 -3");
+                assert_eq!(status.as_deref(), Some("completed"));
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn permission_gate_sets_mark_and_never_self_resolves() {
+        let mut s = session_for_state_tests();
+        s.ingest(Inbound::Permission(PermissionRequest {
+            session_id: "s1".into(),
+            reason: Some("merge gate".into()),
+            options: vec![
+                PermissionOption { label: "Approve".to_string(), option: "approve".to_string() },
+                PermissionOption { label: "Request changes".to_string(), option: "request_changes".to_string() },
+            ],
+        }));
+        assert_eq!(s.status, StatusMark::AwaitingPermission);
+        s.answer_permission("approve");
+        assert!(matches!(s.gate, PendingGate::None));
+        assert_eq!(s.status, StatusMark::Running);
+    }
+
+    #[test]
+    fn closed_marks_finished_unseen() {
+        let mut s = session_for_state_tests();
+        assert!(!s.ingest(Inbound::Closed));
+        assert_eq!(s.status, StatusMark::FinishedUnseen);
+    }
+
+    #[test]
+    fn plan_rows_render_verbatim() {
+        let mut s = session_for_state_tests();
+        s.push_update(make_session_json(json!({
+            "sessionUpdate": "plan",
+            "plan": {"entries": [{"text": "verse 1", "status": "done"}]}
+        })));
+        match s.rows.last() {
+            Some(UpdateRow::Plan { entries }) => {
+                assert_eq!(entries, &vec![("verse 1".to_string(), Some("done".to_string()))]);
+            }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+}
