@@ -48,6 +48,7 @@ mod usage;
 mod valley;
 mod valley_item;
 mod valley_scene;
+mod acp_session;
 mod andrew_chat;
 mod vm_dialog;
 mod themes;

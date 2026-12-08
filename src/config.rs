@@ -616,6 +616,8 @@ pub struct Settings {
     pub share: ShareSettings,
     /// The Valley connection (Settings › Valley; see crate::valley).
     pub valley: ValleySettings,
+    /// The ACP client host (Settings > ACP; see crate::acp).
+    pub acp: AcpHostSettings,
     /// What the agents on the machines may do (Settings › Agents).
     pub agents: AgentSettings,
 }
@@ -704,6 +706,32 @@ pub struct ShareSettings {
     pub server: String,
     /// The name you join others' shares with.
     pub name: String,
+}
+
+/// ACP client-host settings (`[settings.acp]`, Phase 1.2, work_cb1f4d6409):
+/// the agent command to spawn and the last session id, so a restart resumes
+/// through session/load instead of starting fresh (the brief's lifecycle rule,
+/// work_cb1f4d6409). A custom Default impl (below) seeds the agent command
+/// from spawn::AgentSettings' docker-exec default.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[serde(default)]
+pub struct AcpHostSettings {
+    /// The command the ACP client spawns (AndruIDE is the client; Andrew's
+    /// acp_server is the agent). Empty falls back to spawn::AgentSettings' default
+    /// ("docker exec -i andrew_core python -m andrew.acp_server").
+    pub agent_command: String,
+    /// Session id of the last ACP chat; set after session/new, read on restart.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+}
+
+impl Default for AcpHostSettings {
+    fn default() -> Self {
+        AcpHostSettings {
+            agent_command: crate::acp::spawn::AgentSettings::default().command.join(" "),
+            session_id: None,
+        }
+    }
 }
 
 /// The Valley connection (`[settings.valley]`): where the Valley page reads
@@ -801,6 +829,7 @@ impl Default for Settings {
             prompts: Default::default(),
             share: ShareSettings::default(),
             valley: ValleySettings::default(),
+            acp: AcpHostSettings::default(),
             agents: AgentSettings::default(),
         }
     }
