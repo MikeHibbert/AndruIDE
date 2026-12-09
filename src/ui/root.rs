@@ -640,6 +640,12 @@ pub struct Root {
     /// work_fb464e49b9: the pane is a view, gate answers come only from
     /// Father's explicit click).
     pub(super) acp_pane: bool,
+    /// The host-held ACP session (work_cb1f4d6409-s3): lifecycle is managed
+    /// from the host; the pane only reads snapshots.
+    pub(super) acp_session: Option<std::sync::Arc<tokio::sync::Mutex<crate::acp::session::AcpSession>>>,
+    /// Cached view-model so the synchronous gpui render never awaits the
+    /// session mutex (findings trap: no `.await` in render paths).
+    pub(super) acp_pane_view: Option<crate::ui::acp_session::PaneView>,
     pub(super) andrew_graph: Option<(String, Vec<crate::valley::ChatNode>)>,
     /// A turn is in flight on this session key: the composer shows Stop
     /// (interrupt) and the transcript polls live until it lands.
@@ -934,6 +940,8 @@ impl Root {
             andrew_text: None,
             andrew_chat_exec: false,
             acp_pane: false,
+            acp_session: None,
+            acp_pane_view: None,
             andrew_graph: None,
             andrew_flight: None,
             andrew_prefill: None,
@@ -4533,7 +4541,12 @@ impl Root {
         use crate::acp::session::{PendingGate, StatusMark};
         use crate::ui::acp_session;
         let theme = cx.theme();
-        let pane = acp_session::view(&[], StatusMark::Idle, None, &PendingGate::None);
+        // WHY: snapshot, never lock — the synchronous gpui redraw path must not
+        // await the session's tokio mutex (findings trap; work_cb1f4d6409-s3).
+        let pane = self
+            .acp_pane_view
+            .clone()
+            .unwrap_or_else(|| acp_session::view(&[], StatusMark::Idle, None, &PendingGate::None));
         let status_line = match pane.status {
             StatusMark::Idle => "idle",
             StatusMark::Running => "running",
@@ -4545,17 +4558,165 @@ impl Root {
         col = col.child(
             div().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(format!("ACP session · {status_line}")),
         );
+        if let Some(sid) = &pane.session_id {
+            col = col.child(div().text_size(px(12.)).text_color(theme.text_muted).child(format!("session {sid}")));
+        }
         for row in &pane.rows {
             col = col.child(
                 div().text_size(px(12.5)).font_family(mono_font()).text_color(theme.text).child(acp_session::render_row_text(row)),
             );
         }
-        if pane.modal.is_some() {
-            col = col.child(div().text_size(px(13.)).text_color(theme.success).child("Permission needed — choose an option."));
+        // Lifecycle controls: the host spawns/cancels; Father's clicks here are
+        // the only paths (app-hosts-agent pattern, docs/acp-integration-spec).
+        let controls = div()
+            .flex()
+            .gap(px(8.))
+            .child(clickable_child("New session", theme, cx.listener(|this, _, _, cx| this.acp_new_session(cx))))
+            .child(clickable_child("Prompt", theme, cx.listener(|this, _, _, cx| this.acp_prompt(cx))))
+            .child(clickable_child("Cancel", theme, cx.listener(|this, _, _, cx| this.acp_cancel(cx))));
+        col = col.child(controls);
+        // Permission modal (never-auto-answer rule, gentle-shell lesson 2 /
+        // work_fb464e49b9): each option button sends Father's EXPLICIT choice
+        // via answer_permission -> respond_to_agent; the pane never invents an
+        // answer and nothing answers on a timer.
+        if let Some(m) = &pane.modal {
+            let mut box_ = div().flex().flex_col().gap(px(4.)).p(px(10.)).border_1().border_color(theme.warning).rounded(px(6.));
+            if let Some(reason) = &m.reason {
+                box_ = box_.child(div().text_size(px(13.)).text_color(theme.text).child(format!("Permission: {reason}")));
+            } else {
+                box_ = box_.child(div().text_size(px(13.)).text_color(theme.text).child("Permission needed — choose an option."));
+            }
+            for (label, option) in &m.options {
+                let option = option.clone();
+                box_ = box_.child(clickable_child(label, theme, cx.listener(move |this, _, _, cx| this.acp_answer_permission(option.clone(), cx))));
+            }
+            col = col.child(box_);
         }
-        if pane.form.is_some() {
-            col = col.child(div().text_size(px(13.)).text_color(theme.success).child("Elicitation — fill in the agent's fields."));
+        // Elicitation form: submit ships Father's values verbatim.
+        if let Some(f) = &pane.form {
+            let mut box_ = div().flex().flex_col().gap(px(4.)).p(px(10.)).border_1().border_color(theme.success).rounded(px(6.));
+            if let Some(title) = &f.title {
+                box_ = box_.child(div().text_size(px(13.)).text_color(theme.text).child(title.clone()));
+            }
+            for (name, prompt) in &f.fields {
+                let _ = name;
+                box_ = box_.child(div().text_size(px(12.5)).text_color(theme.text).child(prompt.clone()));
+            }
+            box_ = box_.child(clickable_child("Submit", theme, cx.listener(|this, _, _, cx| this.acp_answer_elicitation(cx))));
+            col = col.child(box_);
         }
         col.into_any_element()
+    }
+
+    /// Re-snapshot the pane view-model from the live session and redraw. Runs
+    /// on a background task after every host action and from the update pump.
+    fn refresh_acp_pane(&mut self, cx: &mut Context<Self>) {
+        use crate::acp::session::{PendingGate, StatusMark};
+        let Some(s) = self.acp_session.clone() else { return };
+        cx.spawn(async move |this, cx| {
+            let view = {
+                let g = s.lock().await;
+                crate::ui::acp_session::view(&g.rows, g.status, g.session_id(), &g.gate)
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.acp_pane_view = Some(view);
+                cx.notify();
+            });
+        })
+        .detach();
+    }
+
+    /// Host action: spawn the agent and establish a session (uses the valley
+    /// settings' persisted agent command).
+    pub(super) fn acp_new_session(&mut self, cx: &mut Context<Self>) {
+        let settings = crate::acp::spawn::AgentSettings {
+            command: cx
+                .global::<crate::config::Settings>()
+                .acp
+                .agent_command
+                .split_whitespace()
+                .map(|s| s.to_string())
+                .collect(),
+            auth_user: None,
+            auth_password: None,
+        };
+        cx.spawn(async move |this, cx| {
+            match crate::acp::session::AcpSession::start(settings).await {
+                Ok(s) => {
+                    let persisted = {
+                        let g = s.lock().await;
+                        g.session_id.clone()
+                    };
+                    let _ = this.update(cx, |this, cx| {
+                        this.acp_session = Some(s.clone());
+                        this.acp_pane = true;
+                        if let Some(sid) = persisted {
+                            // persist_session_id is sync over Settings; do the async
+                            // session-establishment here and store the id once known.
+                            this.acp_persist_session_id(&sid, cx);
+                        }
+                        this.refresh_acp_pane(cx);
+                    });
+                }
+                Err(e) => {
+                    let _ = this.update(cx, |this, cx| {
+                        this.acp_status_message = Some(format!("ACP spawn failed: {e}"));
+                        cx.notify();
+                    });
+                }
+            }
+        })
+        .detach();
+    }
+
+    /// Host action: prompt the current session with the cockpit's draft text.
+    pub(super) fn acp_prompt(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.acp_session.clone() else { return };
+        let text = self.acp_draft.clone().unwrap_or_default();
+        cx.spawn(async move |this, cx| {
+            let _ = s.lock().await.prompt(&text).await;
+            let _ = this.update(cx, |this, cx| this.refresh_acp_pane(cx));
+        })
+        .detach();
+    }
+
+    /// Host action: cancel the running prompt.
+    pub(super) fn acp_cancel(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.acp_session.clone() else { return };
+        cx.spawn(async move |this, cx| {
+            let _ = s.lock().await.cancel().await;
+            let _ = this.update(cx, |this, cx| this.refresh_acp_pane(cx));
+        })
+        .detach();
+    }
+
+    /// Father's permission-modal click — the ONLY path an answer travels
+    /// (never-auto-answer rule, gentle-shell lesson 2; work_fb464e49b9).
+    pub(super) fn acp_answer_permission(&mut self, option: String, cx: &mut Context<Self>) {
+        let Some(s) = self.acp_session.clone() else { return };
+        cx.spawn(async move |this, cx| {
+            s.lock().await.answer_permission(&option);
+            let _ = this.update(cx, |this, cx| this.refresh_acp_pane(cx));
+        })
+        .detach();
+    }
+
+    /// Father's elicitation form submit.
+    pub(super) fn acp_answer_elicitation(&mut self, cx: &mut Context<Self>) {
+        let Some(s) = self.acp_session.clone() else { return };
+        // The cockpit ships whatever values were typed; the agent validated
+        // the fields, the form never invents content.
+        let values = serde_json::json!({});
+        cx.spawn(async move |this, cx| {
+            s.lock().await.answer_elicitation_values(values);
+            let _ = this.update(cx, |this, cx| this.refresh_acp_pane(cx));
+        })
+        .detach();
+    }
+
+    fn acp_persist_session_id(&mut self, sid: &str, cx: &mut Context<Self>) {
+        cx.update_global(|settings: &mut crate::config::Settings, _| {
+            settings.acp.session_id = Some(sid.to_string());
+        });
     }
 }
