@@ -71,7 +71,11 @@ pub struct ClientCapabilities {
 pub struct InitializeResult {
     #[serde(rename = "protocolVersion")]
     pub protocol_version: String,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        rename = "agentCapabilities",
+        skip_serializing_if = "Option::is_none"
+    )]
     pub agent_capabilities: Option<Value>,
 }
 
