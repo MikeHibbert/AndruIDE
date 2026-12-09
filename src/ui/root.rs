@@ -5,6 +5,7 @@ use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
+use crate::acp::session::{PendingGate, StatusMark}; // WHY: unused in prod code, used only by the test module (declared-work discipline work_fb464e49b9)
 use gpui::{
     AnyElement, App, ClickEvent, Context, DragMoveEvent, Entity, FocusHandle, Focusable, FontWeight, KeyBinding, Menu,
     MenuItem, MouseButton, ScrollHandle, SharedString, Subscription, SystemMenuType, Task, Window, actions, div, prelude::*, px,
@@ -646,6 +647,10 @@ pub struct Root {
     /// Cached view-model so the synchronous gpui render never awaits the
     /// session mutex (findings trap: no `.await` in render paths).
     pub(super) acp_pane_view: Option<crate::ui::acp_session::PaneView>,
+    // work_cb1f4d6409 verify stage: the ACP pane actions referenced these
+    // fields (E0609) but they were never declared on Root — added here.
+    pub(super) acp_status_message: Option<String>,
+    pub(super) acp_draft: Option<String>,
     pub(super) andrew_graph: Option<(String, Vec<crate::valley::ChatNode>)>,
     /// A turn is in flight on this session key: the composer shows Stop
     /// (interrupt) and the transcript polls live until it lands.
@@ -942,6 +947,8 @@ impl Root {
             acp_pane: false,
             acp_session: None,
             acp_pane_view: None,
+            acp_status_message: None,
+            acp_draft: None,
             andrew_graph: None,
             andrew_flight: None,
             andrew_prefill: None,
@@ -4531,6 +4538,24 @@ fn tree_row(theme: &Theme, row: AnyElement, indent: f32, rails: &[usize], elbow:
         .into_any_element()
 }
 
+// work_cb1f4d6409 verify stage: clickable_child was referenced by the ACP pane
+// but never defined (E0425 x5); on_click in gpui 0.2.2 needs a stateful id,
+// so this small helper pins that shape for every ACP pane button.
+fn clickable_child(
+    label: &str,
+    theme: &Theme,
+    on_click: impl Fn(&gpui::ClickEvent, &mut gpui::Window, &mut gpui::App) + 'static,
+) -> gpui::AnyElement {
+    div()
+        .id(gpui::SharedString::from(label.to_string()))
+        .cursor_pointer()
+        .text_size(px(12.5))
+        .text_color(theme.text)
+        .on_click(on_click)
+        .child(label.to_string())
+        .into_any_element()
+}
+
 // ACP session pane (Phase 1.2, work_cb1f4d6409): draws the acp_session
 // view-model — rows in agent order, tool-call cards collapsed, status mark,
 // permission modal and elicitation form markers. Logic-only snapshot; the
@@ -4538,7 +4563,6 @@ fn tree_row(theme: &Theme, row: AnyElement, indent: f32, rails: &[usize], elbow:
 // (never-auto-answer rule, brief lesson 2).
 impl Root {
     pub(super) fn render_acp_chat(&mut self, cx: &mut Context<Self>) -> AnyElement {
-        use crate::acp::session::{PendingGate, StatusMark};
         use crate::ui::acp_session;
         let theme = cx.theme();
         // WHY: snapshot, never lock — the synchronous gpui redraw path must not
@@ -4571,9 +4595,9 @@ impl Root {
         let controls = div()
             .flex()
             .gap(px(8.))
-            .child(clickable_child("New session", theme, cx.listener(|this, _, _, cx| this.acp_new_session(cx))))
-            .child(clickable_child("Prompt", theme, cx.listener(|this, _, _, cx| this.acp_prompt(cx))))
-            .child(clickable_child("Cancel", theme, cx.listener(|this, _, _, cx| this.acp_cancel(cx))));
+            .child(clickable_child("New session", &theme, cx.listener(|this, _, _, cx| this.acp_new_session(cx))))
+            .child(clickable_child("Prompt", &theme, cx.listener(|this, _, _, cx| this.acp_prompt(cx))))
+            .child(clickable_child("Cancel", &theme, cx.listener(|this, _, _, cx| this.acp_cancel(cx))));
         col = col.child(controls);
         // Permission modal (never-auto-answer rule, gentle-shell lesson 2 /
         // work_fb464e49b9): each option button sends Father's EXPLICIT choice
@@ -4588,7 +4612,7 @@ impl Root {
             }
             for (label, option) in &m.options {
                 let option = option.clone();
-                box_ = box_.child(clickable_child(label, theme, cx.listener(move |this, _, _, cx| this.acp_answer_permission(option.clone(), cx))));
+                box_ = box_.child(clickable_child(&label, &theme, cx.listener(move |this, _, _, cx| this.acp_answer_permission(option.clone(), cx))));
             }
             col = col.child(box_);
         }
@@ -4602,7 +4626,7 @@ impl Root {
                 let _ = name;
                 box_ = box_.child(div().text_size(px(12.5)).text_color(theme.text).child(prompt.clone()));
             }
-            box_ = box_.child(clickable_child("Submit", theme, cx.listener(|this, _, _, cx| this.acp_answer_elicitation(cx))));
+            box_ = box_.child(clickable_child("Submit", &theme, cx.listener(|this, _, _, cx| this.acp_answer_elicitation(cx))));
             col = col.child(box_);
         }
         col.into_any_element()
@@ -4629,9 +4653,12 @@ impl Root {
     /// Host action: spawn the agent and establish a session (uses the valley
     /// settings' persisted agent command).
     pub(super) fn acp_new_session(&mut self, cx: &mut Context<Self>) {
+        // work_cb1f4d6409 verify stage: Settings is NOT a gpui::Global (E0277);
+        // the engine owns settings, so the agent command is read there.
         let settings = crate::acp::spawn::AgentSettings {
-            command: cx
-                .global::<crate::config::Settings>()
+            command: self
+                .engine
+                .settings()
                 .acp
                 .agent_command
                 .split_whitespace()
@@ -4645,7 +4672,7 @@ impl Root {
                 Ok(s) => {
                     let persisted = {
                         let g = s.lock().await;
-                        g.session_id.clone()
+                        g.session_id().map(|s| s.to_string())
                     };
                     let _ = this.update(cx, |this, cx| {
                         this.acp_session = Some(s.clone());
@@ -4714,9 +4741,11 @@ impl Root {
         .detach();
     }
 
-    fn acp_persist_session_id(&mut self, sid: &str, cx: &mut Context<Self>) {
-        cx.update_global(|settings: &mut crate::config::Settings, _| {
-            settings.acp.session_id = Some(sid.to_string());
-        });
+    fn acp_persist_session_id(&mut self, sid: &str, _cx: &mut Context<Self>) {
+        // work_cb1f4d6409 verify stage: Settings is not a gpui::Global (E0277);
+        // persistence goes through the engine's update_settings instead.
+        let mut s = self.engine.settings();
+        s.acp.session_id = Some(sid.to_string());
+        let _ = self.engine.update_settings(s);
     }
 }

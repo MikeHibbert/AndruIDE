@@ -194,3 +194,7 @@ mod tests {
         assert_eq!(t.summary.as_deref(), Some("path +12 -3"));
     }
 }
+
+/// Agent name the 1.1 server adapter answers as (work_8afdefdc75).
+pub const AGENT_PROTOCOL_VERSION: &str = "1";
+pub const AGENT_NAME: &str = "andrew.acp_server";
