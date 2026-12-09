@@ -332,7 +332,7 @@ mod tests {
         s.handle(&Message::request(9, "agent/permission",
             json!({ "tool": "repo.write", "summary": "edit file", "sessionId": "1" })));
         let req = parse(&sink.messages().remove(0));
-        assert_eq!(req["method"], "agent/permission");
+        assert_eq!(req["method"], "session/request_permission");
         assert!(req["params"]["options"].is_array(), "modal options present");
     }
 
