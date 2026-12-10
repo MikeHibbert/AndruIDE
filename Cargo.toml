@@ -19,6 +19,10 @@ autobins = false
 name = "andruide"
 path = "src/main.rs"
 
+[lib]
+name = "andruide"
+path = "src/lib.rs"
+
 [dependencies]
 anyhow = "1"
 base64 = "0.22"
