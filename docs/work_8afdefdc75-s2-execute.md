@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 
 
 ## IMPLEMENT attempt (work_8afdefdc75-s2, sub-verse: implement)

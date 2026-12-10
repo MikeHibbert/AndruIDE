@@ -1,4 +1,3 @@
-<<<<<<< HEAD
 
 
 ## VERIFY-STAGE LOG (work_8afdefdc75-s2, stage 2 of 3)
