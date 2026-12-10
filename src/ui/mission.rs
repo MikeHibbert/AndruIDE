@@ -212,7 +212,21 @@ impl Root {
                 .into_any_element();
         };
         match &self.mission_health {
-            Some((_, Load::Ready(h))) if h.run_id == *run_id || h.run_id.is_empty() => run_card(theme, h),
+            Some((_, Load::Ready(h))) if h.run_id == *run_id || h.run_id.is_empty() => {
+                // WHY: count running jobs from the capacity the strip already
+                // read, so the headline tracks the fleet without a new fetch.
+                let running_jobs = self.mission.as_ref().and_then(|m| match m {
+                    Load::Ready(m) => Some(
+                        m.capacity
+                            .slots
+                            .iter()
+                            .filter(|s| s.running.as_deref().is_some_and(|r| !r.is_empty()))
+                            .count(),
+                    ),
+                    _ => None,
+                });
+                run_card(theme, h, running_jobs)
+            }
             Some((_, Load::Loading)) => card(theme)
                 .p(px(12.))
                 .flex_1()
@@ -339,8 +353,16 @@ fn burn_card(theme: &Theme, capacity: &LiveCapacity) -> AnyElement {
     .into_any_element()
 }
 
-fn run_card(theme: &Theme, health: &RunHealth) -> AnyElement {
-    let (color, word) = verdict_style(theme, &health.verdict);
+fn run_card(theme: &Theme, health: &RunHealth, running_jobs: Option<usize>) -> AnyElement {
+    let (color, verdict_word) = verdict_style(theme, &health.verdict);
+    // work_63589a3c28: the headline is the fleet, not a diagnosis. While the
+    // board claims a run, the card says how many jobs the valley is working
+    // (from /work/live-capacity's busy slots) with a click-through cue; the
+    // verdict word ('Stalled'/'Working') demotes to the stale note below.
+    let word = match running_jobs {
+        Some(n) => format!("{n} job{} →", if n == 1 { "" } else { "s" }),
+        None => verdict_word.to_string(),
+    };
     let mut card = strip_card(theme)
         .child(label(theme, "The active run"))
         .child(
