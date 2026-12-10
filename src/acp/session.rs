@@ -313,15 +313,33 @@ mod tests {
 }
 
 impl AcpSession {
-    /// Persist the session id into the user's settings (`[settings.acp]`) so
-    /// a restart resumes through session/load — the brief's lifecycle rule
-    /// for Phase 1.2 (work_cb1f4d6409). Declared per the open-work directive.
-    pub fn persist_session_id(&self, settings: &mut crate::config::Settings) {
+    /// Persist the session id into the agent-side settings view (`[acp]`)
+    /// so a restart resumes through session/load — the brief's lifecycle
+    /// rule for Phase 1.2 (work_cb1f4d6409). Declared per the open-work
+    /// directive (work_fb464e49b9). Typed against a local view struct, not
+    /// the binary-only `crate::config::Settings` (lib-target E0433,
+    /// attempt 62); no in-tree callers yet (grep return 1).
+    pub fn persist_session_id(&self, settings: &mut PersistedSettings) {
         settings.acp.session_id = self.session_id.clone();
     }
 
     /// The session id saved by persist_session_id, to hand to load_session.
-    pub fn restore_session_id(settings: &crate::config::Settings) -> Option<String> {
+    pub fn restore_session_id(settings: &PersistedSettings) -> Option<String> {
         settings.acp.session_id.clone()
     }
+}
+
+/// Minimal `[settings.acp]` view the persistence helpers touch
+/// (work_8afdefdc75-s1, declared edit; see persist_session_id).
+#[derive(Debug, Clone, Default)]
+pub struct PersistedSettings {
+    /// ACP subsection.
+    pub acp: PersistedAcp,
+}
+
+/// The `[settings.acp]` fields persisted across restarts.
+#[derive(Debug, Clone, Default)]
+pub struct PersistedAcp {
+    /// Live session id, if any.
+    pub session_id: Option<String>,
 }
