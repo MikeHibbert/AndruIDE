@@ -16,7 +16,7 @@ use tokio::sync::Mutex;
 
 use crate::acp::client::{AcpClient, Inbound};
 use crate::acp::proto::{
-    methods, ElicitationRequest, PermissionOption, PermissionRequest, ToolCallUpdate,
+    methods, ElicitationRequest, PermissionRequest, ToolCallUpdate,
 };
 
 /// Persisted per project: the only key the ACP lifecycle needs to resume.
@@ -225,6 +225,7 @@ fn tool_card(t: &ToolCallUpdate) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+    use crate::acp::proto::PermissionOption; // WHY: tests reference the struct unqualified; missing import caused E0422 red test build (work_cb1f4d6409-s1 cadence: cargo GREEN before staging).
 
     fn session_for_state_tests() -> AcpSession {
         AcpSession {

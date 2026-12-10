@@ -1,11 +1,34 @@
-//! Library root (work_8afdefdc75-s1): exposes the ACP surface for the
-//! Phase 1.1 server adapter and its hermetic integration tests.
-//!
-//! Declared-work discipline (work_fb464e49b9): declared edit — file, change,
-//! reason. The [lib] target was added in Cargo.toml so `cargo test
-//! --test acp_server` can link the adapter crate-independent of the binary;
-//! the lib root re-exports the acp module that main.rs keeps private.
+//! WHY (declared-work discipline, work_fb464e49b9): the ACP server adapter
+//! (work_8afdefdc75) is built and verified as a library target; exposing the
+//! needed modules lets integration tests link them without the GPUI binary.
+//! Declare the crate root EXACTLY as main.rs does (ops/probe/demo/mcp included,
+//! 9 Dec 2026: first `cargo check` of the lib target failed with 162
+//! E0432/E0433 errors because these modules were missing here); `renamed` and
+//! `ui` stay gui-only (as in main.rs); crash is included via path.
+#[path = "../agent/src/crash.rs"]
+pub mod crash;
 
 pub mod acp;
-
-pub use acp::{client, proto, server, session, spawn};
+pub mod api;
+pub mod capture;
+pub mod cli;
+pub mod cloud;
+pub mod config;
+pub mod demo;
+pub mod instance;
+pub mod fleet;
+pub mod github;
+pub mod mcp;
+pub mod ops;
+pub mod probe;
+#[cfg(feature = "gui")]
+pub mod renamed;
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+pub mod share;
+pub mod shell_command;
+pub mod skill;
+pub mod update;
+#[cfg(feature = "gui")]
+pub mod ui;
+pub mod util;
+pub mod valley;
