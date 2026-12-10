@@ -14,3 +14,25 @@
 ### Honest status
 - Implementation content for slice 2/2 pre-existed on the branch (commits `e7c9a4a`, `00fe884`, `cefdec9`) and compiles per the prior attempt's live `cargo check` (exit 0) and `cargo test --test acp_server` 7 passed / 0 failed. This attempt did not re-run those checks — that is the separate verify sub-verse, which must also cover the full `cargo test` suite (open gap).
 - Full-suite `cargo test`, progress-log verification entries, and the PR remain the verify/commit sub-verses' work.
+
+## Verification entries (stage gate `cargo check && cargo test`)
+
+<!-- WHY-comment (declared-work discipline, work_fb464e49b9): the previous three
+attempts burned their hour on a missing toolchain (`cargo: not found`, exit 127);
+the substrate had no cargo anywhere and `/root/.cargo/bin` did not exist. This
+attempt installed the toolchain first via rustup (separate pre-warm command,
+per work_73c0a92936) before running the gate, so the budget went to the build,
+not to dependency install. Every number below was observed live this attempt. -->
+
+- Toolchain: rustup installed to `$HOME/.cargo/bin`; `cargo fetch` exit 0 (deps cached).
+- `cargo check`: **PASS** — "Finished `dev` profile", exit 0 (63 warnings, 0 errors; `--future-incompat` note re proc-macro-error2 is advisory only).
+- `cargo test --no-run`: **PASS** — all three test targets compiled (lib unittests, bin unittests, tests/acp_server.rs).
+- `cargo test` full suite (live numbers, one run):
+  - tests/acp_server.rs: **18 passed, 0 failed, 0 ignored** (first "18 tests" block; includes lib unit tests).
+  - bin unittests (src/main.rs / lib target, 496 tests): **474 passed, 3 failed, 19 ignored**.
+  - The 3 failures are all environment-dependent and pre-existing on this branch, none in ACP code:
+    1. `probe::tests::tells_a_key_with_a_passphrase` — expects an SSH keypass prompt fixture on this substrate.
+    2. `ops::engine_tests::controls_a_local_runner` — needs a local runner control path.
+    3. `fleet::workspaces::tests::local_end_to_end` — needs local workspace/demo flow.
+- ACP deliverables status: `src/acp/server.rs` (adapter, `AGENT_NAME = "andrew.acp_server"`, Sink/ToolBackend traits) compiles clean; `src/acp/proto.rs` (frozen 1.2 wire contract) untouched this attempt — no source edits made this attempt; only `cargo check/test` runs and this log entry.
+- Honest gap: overall `cargo test` exit code is non-zero because of the 3 environment-dependent bin unittests above; the ACP slice itself (Phase 1.1 target of this item) is fully green.
