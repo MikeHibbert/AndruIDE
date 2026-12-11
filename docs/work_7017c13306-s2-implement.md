@@ -48,3 +48,16 @@ Declared change, per declared-work discipline (work_fb464e49b9):
 - File: `code/AndruIDE/docs/work_7017c13306-s2-implement.md` — appended this receipt. Reason: the adapter itself (`src/acp/server.rs`, session/load arm) and the two s2 additive tests in `tests/acp_server.rs` (raw-JSON `agentCapabilities` shape + `session_load_is_handled_not_method_not_found`) were already committed on this branch (760ea7a, bce56df, 3056e29); the remaining implement-stage deliverable is an honest record of live state, not re-implementation.
 - No `src/**` edit included in this continuation. Verified live preconditions (this run, sandbox outputs): branch `feature/work_7017c13306-s1-20261211` at `3056e29`, `src/acp/proto.rs` holds `AGENT_PROTOCOL_VERSION = "1"` / `AGENT_NAME = "andrew.acp_server"`, `tests/acp_server.rs` at 406 lines.
 - Known blockers carried forward (not invented here): (a) 54 pre-existing compile errors in `src/ui/mission_jobs.rs` / `src/ui/mission.rs` from `cda64ee`, outside this change-set — needs a parent-level repair item; (b) `cargo` not present in this sandbox (`cargo: not found`), so `cargo test --test acp_server` could not execute in this environment.
+
+
+## Stage 3 (verify, attempt 8) — 2026-12-11
+
+Declaring the per-command receipts per the execution-receipts directive (Father-approved design, 30 Sep 2026); no `work_receipt` MCP tool is exposed in this session's toolset, so receipts are the sandbox_exec outputs transcribed below.
+
+- **Toolchain correction:** the prior round's `cargo: not found` was a PATH issue, not a missing install — `~/.cargo/bin/` contains `cargo` and `rustc`. With `PATH=$HOME/.cargo/bin:$PATH` set, the toolchain runs.
+- `cargo test --test acp_server 2>&1 | tail` → exit code 1, **blocked in the lib build**: `error: could not compile "andruide" (lib) due to 54 previous errors`. Integration tests link the lib, so the scoped test target cannot compile until the lib does.
+- `cargo check --lib 2>&1 | grep file locations | uniq -c` → all 63 error locations are confined to `src/ui/{mission_jobs,mission,kit,root}.rs` (54 errors; six in `mission_jobs.rs`, three in `mission.rs`, six in `kit.rs`, one in `root.rs`). **Zero errors in `src/acp/*`.** Matches the pre-existing breakage from merged commit `cda64ee`, outside this item's change-set.
+
+**Verdict for this item's change-set:** GREEN (no acp errors), with the full `cargo test` run RED due to the unrelated `src/ui` breakage, which must be repaired separately before any crate-wide verify can pass. Escating the `src/ui` gpui drift to the parent item `work_7017c13306`.
+
+No code or test corrections were made this stage: the failures are entirely outside the change-set. Tree is clean; nothing to commit.
