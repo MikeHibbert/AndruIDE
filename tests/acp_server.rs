@@ -379,9 +379,10 @@ fn initialize_result_roundtrips_typed_proto_shape() {
     let init: andruide::acp::proto::InitializeResult =
         serde_json::from_value(msg.result.expect("result present")).expect("InitializeResult");
     assert_eq!(init.protocol_version, AGENT_PROTOCOL_VERSION);
-    assert_eq!(init.agent_capabilities.agent_name, AGENT_NAME);
-    assert_eq!(init.agent_capabilities.plan, Some(true));
-    assert_eq!(init.agent_capabilities.terminal, Some(false), "never claims terminal");
+    let caps = init.agent_capabilities.expect("agentCapabilities present");
+    assert_eq!(caps.get("agentName"), Some(&serde_json::json!(AGENT_NAME)));
+    assert_eq!(caps.get("plan"), Some(&serde_json::json!(true)));
+    assert_eq!(caps.get("terminal"), Some(&serde_json::json!(false)), "never claims terminal");
 }
 // ---- work_7017c13306-s2 (full_build) --------------------------------------
 // WHY (declared-work discipline, work_fb464e49b9): session/load was declared
