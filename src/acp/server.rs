@@ -25,7 +25,12 @@ use crate::acp::proto::{
 };
 
 /// Agent name the 1.2 client expects at `initialize`.
-pub const AGENT_NAME: &str = "andrew.acp_server";
+///
+/// WHY re-export (declared-work discipline, work_fb464e49b9): the const lived
+/// in BOTH `proto.rs` and here — a drift risk when either end renames it.
+/// `proto` is the single source of truth; the server adapter only re-exports
+/// it so downstream callers keep the same path (`acp::server::AGENT_NAME`).
+pub use crate::acp::proto::AGENT_NAME;
 
 /// How the server emits a message to the client (stdio loopback in tests).
 pub trait Sink: Send + Sync {
