@@ -46,6 +46,7 @@ mod schedules;
 mod updates;
 mod usage;
 mod valley;
+mod valley_federation;
 mod valley_item;
 mod valley_scene;
 mod acp_session;
