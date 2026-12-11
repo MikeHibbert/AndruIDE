@@ -383,3 +383,23 @@ fn initialize_result_roundtrips_typed_proto_shape() {
     assert_eq!(init.agent_capabilities.plan, Some(true));
     assert_eq!(init.agent_capabilities.terminal, Some(false), "never claims terminal");
 }
+// ---- work_7017c13306-s2 (full_build) --------------------------------------
+// WHY (declared-work discipline, work_fb464e49b9): session/load was declared
+// in the frozen contract (proto.rs) but unhandled in the adapter — it fell
+// through to METHOD_NOT_FOUND. Assert the load arm now honors it.
+
+#[test]
+fn session_load_is_handled_not_method_not_found() {
+    let sink = FakeSink::new();
+    let mut s = server(sink.clone());
+    s.handle(&andruide::acp::proto::Message::request(
+        11,
+        methods::SESSION_LOAD,
+        json!({ "sessionId": "s9", "cwd": "/tmp" }),
+    ));
+    let w = sink.wire();
+    assert_eq!(w.len(), 1, "exactly one response, no stray notifications");
+    assert_eq!(w[0]["id"], 11);
+    assert!(w[0].get("error").is_none(), "load must not be a METHOD_NOT_FOUND error");
+    assert_eq!(w[0]["result"]["loaded"], true);
+}
