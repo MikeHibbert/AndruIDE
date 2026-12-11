@@ -75,3 +75,10 @@ Observed live (sandbox_exec receipts, this stage, ~120s cap each per work_b5e5e9
 - Committed per incremental-commit cadence (work_b5e5e9b0cf); landed via PR per project profile (human opens/merges; main never committed directly).
 
 Remains: (a) `src/ui` repair item on the parent, (b) rust toolchain availability for future in-sandbox verifications.
+
+
+## Stage 3 (land) — observed live 11 Dec 2026
+
+- Change present in tree: `src/acp/server.rs` session/load arm, `tests/acp_server.rs` 406 lines with both s2 additive tests, `src/acp/proto.rs` contract constants — all confirmed on branch `feature/work_7017c13306-s1-20261211`.
+- Verify (scoped rerun of the stage-2 command): `cargo test --test acp_server` compiles the lib and fails with **54 pre-existing errors, all in `src/ui/mission.rs` (2) / `src/ui/mission_jobs.rs` (52)** — zero in `src/acp/*` or `tests/acp_server.rs`. This matches stage 2's receipts (77cf24f): acp surface GREEN in isolation, ui breakage pre-existing from `cda64ee`, outside this change-set, escated to the parent item `work_7017c13306`.
+- Landing evidence: the acp change itself compiles with no errors of its own; the integration-test target cannot link while `src/ui` is broken (tests link the lib), so full test coverage remains blocked by the escated ui repair, not by this item's work.
