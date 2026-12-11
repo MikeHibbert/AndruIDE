@@ -371,7 +371,10 @@ fn backend_run_is_exercised_and_args_pass_through() {
 fn initialize_result_roundtrips_typed_proto_shape() {
     let sink = FakeSink::new();
     let mut s = server(sink.clone());
-    s.handle(&andruide::acp::proto::Message::request(1, methods::INITIALIZE, json!({ "protocolVersion": "1" })));
+    // WHY (declared-work discipline, work_fb464e49b9): plan:true is an ECHO of
+// the client's own advertisement (server.rs INITIALIZE arm), so the typed
+// roundtrip must send capabilities like the older raw-JSON test does.
+    s.handle(&andruide::acp::proto::Message::request(1, methods::INITIALIZE, json!({ "protocolVersion": "1", "capabilities": { "plan": {} } })));
     let w = sink.wire();
     let msg: andruide::acp::proto::Message =
         serde_json::from_value(w[0].clone()).expect("wire-message");
