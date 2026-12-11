@@ -40,3 +40,11 @@ The profile's full verify (`cargo check && cargo test`) cannot pass on this bran
 ## Stage-end checkpoint
 - Corrections: `tests/acp_server.rs` (the raw-JSON shape fix) — staged and committed as `bce56df` (incremental-commit rule, work_b5e5e9b0cf).
 - No further files changed; no cadence-external commits made.
+
+
+## Stage 2 continuation — IMPLEMENT (run 8, attempt 8, this run)
+
+Declared change, per declared-work discipline (work_fb464e49b9):
+- File: `code/AndruIDE/docs/work_7017c13306-s2-implement.md` — appended this receipt. Reason: the adapter itself (`src/acp/server.rs`, session/load arm) and the two s2 additive tests in `tests/acp_server.rs` (raw-JSON `agentCapabilities` shape + `session_load_is_handled_not_method_not_found`) were already committed on this branch (760ea7a, bce56df, 3056e29); the remaining implement-stage deliverable is an honest record of live state, not re-implementation.
+- No `src/**` edit included in this continuation. Verified live preconditions (this run, sandbox outputs): branch `feature/work_7017c13306-s1-20261211` at `3056e29`, `src/acp/proto.rs` holds `AGENT_PROTOCOL_VERSION = "1"` / `AGENT_NAME = "andrew.acp_server"`, `tests/acp_server.rs` at 406 lines.
+- Known blockers carried forward (not invented here): (a) 54 pre-existing compile errors in `src/ui/mission_jobs.rs` / `src/ui/mission.rs` from `cda64ee`, outside this change-set — needs a parent-level repair item; (b) `cargo` not present in this sandbox (`cargo: not found`), so `cargo test --test acp_server` could not execute in this environment.
