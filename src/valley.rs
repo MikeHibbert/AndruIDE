@@ -40,6 +40,19 @@ pub struct WorkItem {
     /// listing detail conversation).
     #[serde(default)]
     pub claim_run_id: Option<String>,
+    /// Which valley holds the claim - the OWNER'S OWN NAME (the board
+    /// stamps work_board.WorkItem.claim_owner_valley), empty when no
+    /// claim. WHY work_dfc335cdc2: the pack is two valleys now and the
+    /// roster must say a name, never an address.
+    #[serde(default)]
+    pub claim_owner_valley: String,
+    /// When the current claim last heartbeated, and when its lease
+    /// expires (RFC 3339). The staleness view mirrors the board's own
+    /// reap_expired_leases verdict from these; it invents none.
+    #[serde(default)]
+    pub claim_heartbeat_at: Option<String>,
+    #[serde(default)]
+    pub claim_lease_expires_at: Option<String>,
 }
 
 impl WorkItem {
@@ -48,6 +61,31 @@ impl WorkItem {
     #[allow(dead_code)]
     pub fn claim_run(&self) -> Option<&str> {
         self.claim_run_id.as_deref().map(str::trim).filter(|s| !s.is_empty())
+    }
+
+    /// The owning valley's name, when a live claim carries one; `""` and
+    /// nothing both read as none (same tolerance as `claim_run`).
+    #[allow(dead_code)]
+    pub fn claim_owner(&self) -> Option<&str> {
+        Some(self.claim_owner_valley.trim()).filter(|s| !s.is_empty())
+    }
+
+    /// Seconds since the claim's last heartbeat, given "now" in Unix
+    /// epoch seconds. None when the item carries no heartbeat at all -
+    /// an unclaimed item is never stale, just unclaimed.
+    #[allow(dead_code)]
+    pub fn heartbeat_age_secs(&self, now_secs: i64) -> Option<i64> {
+        let hb = parse_rfc3339_secs(self.claim_heartbeat_at.as_deref()?)?;
+        Some((now_secs - hb).max(0))
+    }
+
+    /// Seconds since the claim's lease expired; None while the lease is
+    /// still live or absent. Mirror, not reimplementation, of the
+    /// board's reap_expired_leases read (work_dfc335cdc2).
+    #[allow(dead_code)]
+    pub fn lease_expiry_age_secs(&self, now_secs: i64) -> Option<i64> {
+        let exp = parse_rfc3339_secs(self.claim_lease_expires_at.as_deref()?)?;
+        Some((now_secs - exp).max(0))
     }
 }
 
@@ -307,6 +345,164 @@ pub fn parse_join(input: &str) -> Option<JoinParts> {
         return None;
     }
     Some(JoinParts { base, user, password })
+}
+
+
+/// One federation device as the roster shows it (work_dfc335cdc2): the
+/// valley's NAME plus whatever its door answered. A device that does not
+/// answer is still listed - `up: false` with the error kept - a stopped
+/// heartbeat shows stale with an age and the row is never silently
+/// dropped. A device switched off overnight (Father, 11 Dec 2026) is
+/// listed but not asked, so it returns exactly as it was left.
+#[derive(Debug, Clone)]
+pub struct FederationEntry {
+    pub name: String,
+    pub base_url: String,
+    pub enabled: bool,
+    pub up: bool,
+    #[allow(dead_code)]
+    pub error: Option<String>,
+    #[allow(dead_code)]
+    pub status: Option<ValleyStatus>,
+}
+
+impl FederationEntry {
+    /// The work this valley currently holds: running items that carry a
+    /// real claim (run and named owner), as the board wrote it.
+    pub fn live_claims(&self) -> Vec<&WorkItem> {
+        match &self.status {
+            Some(s) => s
+                .items
+                .iter()
+                .filter(|i| {
+                    i.status == "running" && i.claim_run().is_some() && i.claim_owner().is_some()
+                })
+                .collect(),
+            None => Vec::new(),
+        }
+    }
+
+    /// The staleness verdict MIRRORED from the board: an item is stale
+    /// when its oldest live claim's heartbeat age exceeds the lease age
+    /// - the same read reap_expired_leases makes before releasing a
+    /// dead wolf's item (code/andrew/andrew/work_board.py). Some, with
+    /// the excess in seconds, only when the heartbeat is past its
+    /// lease; a healthy heartbeat returns None.
+    pub fn stale_excess_secs(&self, now_secs: i64) -> Option<i64> {
+        for item in self.live_claims() {
+            let hb = item.heartbeat_age_secs(now_secs)?;
+            let lease = item.lease_expiry_age_secs(now_secs)?;
+            if hb > lease {
+                return Some(hb - lease);
+            }
+        }
+        None
+    }
+
+    /// Human staleness badge: "stale 3m past lease", or none while
+    /// healthy.
+    #[allow(dead_code)]
+    pub fn staleness_label(&self, now_secs: i64) -> Option<String> {
+        let e = self.stale_excess_secs(now_secs)?;
+        Some(format!("stale {} past lease", hum_secs(e)))
+    }
+}
+
+/// Seconds as a rough human age ("45s", "3m", "2h").
+fn hum_secs(s: i64) -> String {
+    if s < 90 {
+        return format!("{s}s");
+    }
+    if s < 60 * 90 {
+        return format!("{}m", s / 60);
+    }
+    if s < 86400 {
+        return format!("{}h", s / 3600);
+    }
+    format!("{}d", s / 86400)
+}
+
+/// Parses an RFC 3339 timestamp ("2026-12-11T22:10:09.755552+00:00",
+/// "...Z", "...+05:30") to seconds since the Unix epoch — std-only so
+/// the staleness view adds no dependency (work_dfc335cdc2). Fractions
+/// and offsets are honoured; anything unparseable reads as None.
+pub fn parse_rfc3339_secs(s: &str) -> Option<i64> {
+    let s = s.trim();
+    let b = s.as_bytes();
+    if b.len() < 19 {
+        return None;
+    }
+    let num = |a: usize, z: usize| s.get(a..z)?.parse::<i64>().ok();
+    let (y, mo, d) = (num(0, 4)?, num(5, 7)?, num(8, 10)?);
+    if b[4] != b'-' || b[7] != b'-' || (b[10] != b'T' && b[10] != b' ') {
+        return None;
+    }
+    let (h, mi, sec) = (num(11, 13)?, num(14, 16)?, num(17, 19)?);
+    if !(1..=12).contains(&mo) || !(1..=31).contains(&d) {
+        return None;
+    }
+    // Days from civil (Howard Hinnant's algorithm).
+    let y = if mo <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let mp = (mo + 9) % 12;
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146097 + doe - 719468;
+    let mut secs = days * 86400 + h * 3600 + mi * 60 + sec;
+    // Tail: optional fraction, then the zone, then trailing tolerance.
+    let mut rest = &s[19..];
+    if let Some(r) = rest.strip_prefix('.') {
+        rest = r.trim_start_matches(|c: char| c.is_ascii_digit());
+    }
+    if let Some(r) = rest.strip_prefix('Z').or_else(|| rest.strip_prefix('z')) {
+        rest = r;
+    } else if rest.starts_with('+') || rest.starts_with('-') {
+        let sign = if rest.starts_with('-') { -1 } else { 1 };
+        let digits: String = rest[1..].chars().filter(|c| c.is_ascii_digit()).collect();
+        if digits.len() < 4 {
+            return None;
+        }
+        let oh: i64 = digits.get(0..2)?.parse().ok()?;
+        let om: i64 = digits.get(2..4)?.parse().ok()?;
+        secs -= sign * (oh * 3600 + om * 60);
+    }
+    Some(secs)
+}
+
+/// One read of every configured federation door, in config order
+/// (work_dfc335cdc2). Sequential, not fanned: two doors with a bounded
+/// client timeout is wall-clock enough for the pack's size, and every
+/// configured device yields a row however its door answers. A device
+/// switched off is listed untouched ("OFF"), not asked.
+pub async fn federation_list(devices: &[crate::config::ValleyDevice]) -> Vec<FederationEntry> {
+    let mut out = Vec::new();
+    for d in devices {
+        let (base_url, user, password) = d.parts();
+        let vs = crate::config::ValleySettings { base_url, user, password, devices: Vec::new() };
+        let row = |up: bool, error: Option<String>, status: Option<ValleyStatus>| FederationEntry {
+            name: d.name.clone(),
+            base_url: d.base_url.clone(),
+            enabled: d.enabled,
+            up,
+            error,
+            status,
+        };
+        if !d.enabled {
+            out.push(row(false, Some("switched off".into()), None));
+            continue;
+        }
+        let valley = Valley::from_parts(vs);
+        if !valley.configured() {
+            out.push(row(false, Some("no door configured".into()), None));
+            continue;
+        }
+        match valley.status().await {
+            Ok(status) => out.push(row(true, None, Some(status))),
+            Err(e) => out.push(row(false, Some(e), None)),
+        }
+    }
+    out
 }
 
 /// Read-only client for Andrew's valley API.

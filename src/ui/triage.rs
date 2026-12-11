@@ -1155,6 +1155,9 @@ mod tests {
             created_at: String::new(),
             started_at: None,
             claim_run_id: claim.map(str::to_string),
+            claim_owner_valley: String::new(),
+            claim_heartbeat_at: None,
+            claim_lease_expires_at: None,
         }
     }
 

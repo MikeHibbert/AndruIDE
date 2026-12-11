@@ -734,6 +734,48 @@ impl Default for AcpHostSettings {
     }
 }
 
+/// One federation device - a named valley door (work_dfc335cdc2). The
+/// name is the valley's own identity (`VALLEY_FEDERATION_NAME`), never
+/// an address; the door is the explicit URL mDNS discovery finds or the
+/// hand is given (a host with mDNS blocked is added by hand). `enabled`
+/// is the overnight off-switch (Father, 11 Dec 2026): persisting it in
+/// config.toml means a switched-off device returns exactly as it was
+/// left, pause state included.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize, Default)]
+pub struct ValleyDevice {
+    /// The valley's own name ("Andrew Beta Valley"), not an IP.
+    #[serde(default)]
+    pub name: String,
+    /// The valley's API door; empty means unconfigured, not absent.
+    #[serde(default)]
+    pub base_url: String,
+    #[serde(default)]
+    pub user: String,
+    #[serde(default)]
+    pub password: String,
+    /// Off means stop claiming: listed in the roster but not asked, and
+    /// the leader keeps going alone (work_dfc335cdc2 overnight mode).
+    #[serde(default = "default_true")]
+    pub enabled: bool,
+}
+
+pub fn default_true() -> bool {
+    true
+}
+
+impl ValleyDevice {
+    /// The single-door view this device feeds the existing Valley
+    /// client with.
+    #[allow(dead_code)]
+    pub fn parts(&self) -> (String, String, String) {
+        (
+            self.base_url.trim().to_string(),
+            self.user.clone(),
+            self.password.clone(),
+        )
+    }
+}
+
 /// The Valley connection (`[settings.valley]`): where the Valley page reads
 /// Andrew's work board (see crate::valley). An empty field falls back to the
 /// ANDRUIDE_VALLEY_* environment variables, then to the defaults
@@ -741,6 +783,11 @@ impl Default for AcpHostSettings {
 #[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 #[serde(default)]
 pub struct ValleySettings {
+    /// Every federation device this pack reaches, named (work_dfc335cdc2).
+    /// Back-compat: `devices` absent reads as the legacy single door,
+    /// surfaced as one leader device.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub devices: Vec<ValleyDevice>,
     /// Base of Andrew's UI proxy (`http://localhost:8001`).
     pub base_url: String,
     /// Basic-auth user; empty falls back to $ANDRUIDE_VALLEY_USER.
@@ -750,6 +797,39 @@ pub struct ValleySettings {
     /// settings file (Father, 11 Nov 2026: valley settings live in the common
     /// config file, "I wouldn't have to set environment variables").
     pub password: String,
+}
+
+impl ValleySettings {
+    /// The device roster, with back-compat: a config that still carries
+    /// the legacy single door and no device list reads as one leader
+    /// device, so the roster always has something honest to show.
+    #[allow(dead_code)]
+    pub fn device_list(&self) -> Vec<ValleyDevice> {
+        if !self.devices.is_empty() {
+            return self.devices.clone();
+        }
+        if !self.base_url.trim().is_empty() {
+            return vec![ValleyDevice {
+                name: "leader".into(),
+                base_url: self.base_url.clone(),
+                user: self.user.clone(),
+                password: self.password.clone(),
+                enabled: true,
+            }];
+        }
+        Vec::new()
+    }
+
+    /// Add (or replace) a device by name - the hand-add path for a host
+    /// with mDNS blocked (work_dfc335cdc2).
+    #[allow(dead_code)]
+    pub fn upsert_device(&mut self, dev: ValleyDevice) {
+        if let Some(slot) = self.devices.iter_mut().find(|d| d.name == dev.name) {
+            *slot = dev;
+        } else {
+            self.devices.push(dev);
+        }
+    }
 }
 
 impl Settings {
