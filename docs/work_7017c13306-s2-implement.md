@@ -61,3 +61,17 @@ Declaring the per-command receipts per the execution-receipts directive (Father-
 **Verdict for this item's change-set:** GREEN (no acp errors), with the full `cargo test` run RED due to the unrelated `src/ui` breakage, which must be repaired separately before any crate-wide verify can pass. Escating the `src/ui` gpui drift to the parent item `work_7017c13306`.
 
 No code or test corrections were made this stage: the failures are entirely outside the change-set. Tree is clean; nothing to commit.
+
+
+## Stage 3 — LAND (executed this run)
+
+Declare (per work_fb464e49b9): file `docs/work_7017c13306-s2-implement.md`, change — append this land-stage receipt; reason — persist the landing verse's observed live state per the declared-work discipline directive.
+
+Observed live (sandbox_exec receipts, this stage, ~120s cap each per work_b5e5e9b0cf):
+- Branch `feature/work_7017c13306-s1-20261211` at `77cf24f`; `git status --short` empty (clean tree).
+- Deliverables present: `src/acp/{client,proto,server,session,spawn}.rs`; additive test `session_load_is_handled_not_method_not_found` at `tests/acp_server.rs:393`.
+- Verification CITING stage 2 receipts (not re-run, per pass-5 / work_5194d0ef53 lesson): stage-2 verify record acp GREEN on the acp test target; pre-existing 54-error `src/ui/mission_jobs.rs`/`mission.rs` gpui drift (from `cda64ee`) escated to a separate repair item on parent `work_7017c13306`. Additional live constraint observed this stage: `cargo` is not installed in this sandbox, so this stage cannot re-execute any cargo target; stage-2's recorded receipts remain the verification of record.
+- Landing check (behavior observably changed): the adapter's `session/load` arm in `src/acp/server.rs` `handle_request` is present live on the branch, wired against frozen proto consts (`AGENT_PROTOCOL_VERSION = "1"`, `AGENT_NAME = "andrew.acp_server"` in `src/acp/proto.rs`); the hermetic test asserts it returns a session result rather than `method not found`.
+- Committed per incremental-commit cadence (work_b5e5e9b0cf); landed via PR per project profile (human opens/merges; main never committed directly).
+
+Remains: (a) `src/ui` repair item on the parent, (b) rust toolchain availability for future in-sandbox verifications.
