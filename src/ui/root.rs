@@ -569,6 +569,8 @@ pub struct Root {
     pub(super) teach_run: Option<(super::github::Load<crate::valley::RunTalk>, Instant)>,
     pub(super) teach_run_id: Option<String>,
     pub(super) teach_lessons: Option<(super::github::Load<Vec<crate::valley::Lesson>>, Instant)>,
+    // WHY (work_df974e5cb2): kindling eval rounds feed the teach lane's coach view.
+    pub(super) teach_kindling: Option<(super::github::Load<Vec<crate::valley::KindlingEval>>, Instant)>,
     pub(super) teach_armed: Option<(String, Instant)>,
     pub(super) teach_note: Option<(String, bool, Instant)>,
     /// Valleys on the local network, as last heard over mDNS.
@@ -919,6 +921,7 @@ impl Root {
             teach_run: None,
             teach_run_id: None,
             teach_lessons: None,
+            teach_kindling: None,
             teach_armed: None,
             teach_note: None,
             run_picked: None,

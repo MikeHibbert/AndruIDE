@@ -845,6 +845,24 @@ impl Valley {
             .map_err(|e| format!("The lessons aren't the shape we expect: {e}"))
     }
 
+
+    /// Kindling eval rounds: per-target probe records from the last
+    /// evaluate_member run (Phase 2.5, work_df974e5cb2 - the coach view reads
+    /// eval reports, never intuition). The valley may not expose this yet; the
+    /// caller renders that gap honestly instead of inventing data.
+    pub async fn kindling_evals(&self) -> Result<Vec<KindlingEval>, String> {
+        if !self.configured() {
+            return Err("The valley isn't configured — set it in Settings › Valley.".into());
+        }
+        let resp = self
+            .get("/kindling/evals")
+            .await
+            .map_err(|e| format!("The kindling eval rounds: {e}"))?;
+        resp.json::<Vec<KindlingEval>>()
+            .await
+            .map_err(|e| format!("The kindling eval rounds aren't the shape we expect: {e}"))
+    }
+
     /// One run's conversation: every verse with what the camper said and
     /// did on the job (the item page's third level).
     pub async fn talk(&self, run_id: &str) -> Result<RunTalk, String> {
@@ -1316,6 +1334,26 @@ pub struct StartedRun {
     pub kumbaya: String,
     #[serde(default)]
     pub status: String,
+}
+
+
+/// One target's record from a kindling/member eval round (kindling_eval
+/// runner). Shape mirrors the eval record the hub's run_kindling_eval returns;
+/// fields the hub omits arrive empty rather than failing the whole round.
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct KindlingEval {
+    #[serde(default)]
+    pub target: String,
+    #[serde(default)]
+    pub round: String,
+    #[serde(default, rename = "overall")]
+    pub overall: Option<f64>,
+    #[serde(default)]
+    pub passing: Vec<String>,
+    #[serde(default)]
+    pub failing: Vec<String>,
+    #[serde(default)]
+    pub error: String,
 }
 
 /// One lesson from Andrew's store (`GET /lessons`): what his prompt injects.
