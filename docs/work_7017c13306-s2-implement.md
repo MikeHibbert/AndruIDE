@@ -91,3 +91,19 @@ Remains: (a) `src/ui` repair item on the parent, (b) rust toolchain availability
 - Implement conclusion: no new adapter source is required — `src/acp/server.rs`, `src/acp/session.rs`, `src/acp/proto.rs`, and `tests/acp_server.rs` fully cover the s2 full_build deliverable; the only honest remaining work on this item is recording, and the `src/ui` repair is escated to the parent `work_7017c13306` as the sole blocker for a GREEN `cargo test --test acp_server` (integration tests link the lib).
 - Verification partial by design: acp-scoped compile is GREEN-by-inspection (no acp errors), full test execution remains RED solely on the escated `src/ui` breakage.
 - Receipt recorded through the commit cadence per work_a577e762a6 (no direct agent commits — attempt 8's cd6f54f/77cf24f/5f391a3 were flagged for exactly that).
+
+
+## Attempt 23 — implement receipt (recordered live 2026-12-11 evening)
+
+Declared-work discipline (work_fb464e49b9): state below is what was sighted this attempt, not from memory. Receipt: `sandbox_exec` exit 0.
+
+Live check: `cd code/AndruIDE && git branch --show-current && git log --oneline -4 && git status --porcelain && ls src/acp/ && wc -l src/acp/server.rs tests/acp_server.rs`
+
+Sighted:
+- branch `feature/work_7017c13306-s1-20261211`, head `21a864d`, working tree clean (no porcelain output).
+- `src/acp/` module present in full: `client.rs`, `mod.rs`, `proto.rs`, `server.rs`, `session.rs`, `spawn.rs`.
+- `src/acp/server.rs` = 362 lines; `tests/acp_server.rs` = 406 lines.
+
+Implement verdict: the s2 full_build deliverable (Andrew ACP server adapter) is already built and present on this branch from prior attempts (PR #50 merge plus receipt commits `77cf24f`, `29e2a5e`, `5f391a3`, `21a864d`). No adapter source change is required or made this attempt. Known verify blockers, out of implement scope and escated to parent `work_7017c13306`:
+1. `zvariant@5.15.0` requires rustc 1.87; sandbox rustc is 1.85.1 — dependency gate fires before compile.
+2. 54 pre-existing compile errors in `src/ui/mission_jobs.rs` / `mission.rs` from commit `cda64ee` (pre-dates and is unrelated to the adapter change-set).
