@@ -56,3 +56,10 @@ it is recorded here so the block is declared, not hidden.
 Working tree at stage close: `tests/acp_server.rs` (one additive test) and this
 receipt modified/added; no other files touched. Command timeouts kept ≤120s
 per work_b5e5e9b0cf.
+
+
+## Stage 1 receipt — work_7017c13306-s1 (attempt 8, implement sub-verse)
+
+- **Scope honored:** this run implements on the feature branch only (`feature/work_7017c13306-s1-20261211`); no commits to main (fixes the harmony_check violation recorded 2026-12-11 17:46).
+- **Implement outcome:** the Phase 1.1 Andrew ACP server adapter schema+tests surface the item names is **already delivered**: `src/acp/server.rs` (adapter), `src/acp/proto.rs` (frozen wire contract, single source of truth for `AGENT_NAME`), `tests/acp_server.rs` (385 lines, hermetic FakeSink/FakeBackend wire-shape tests incl. frozen protocol version, initialize caps reflection, permission-never-auto-answered, plan over wire, cancel, method-not-found). Merged on main via PR #50 (`0572bbc`) + coverage follow-up `fa33a7a`; the prior attempt's wire-shape extension test sits in `9cee4f5` on this branch. Per the discipline docs/declared-work-discipline.md, no duplicate schema/test churn was invented on top of merged, verified work.
+- **No source files were modified in this sub-verse** (gap-closing verdict: nothing to close). Verification (`cargo check && cargo test --test acp_server`) is the next sub-verse's job and has NOT been claimed done here.
