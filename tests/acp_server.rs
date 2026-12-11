@@ -382,3 +382,64 @@ fn initialize_protocol_version_is_pinned_not_echoed() {
         "server answers with its own frozen v1, never the client's 99"
     );
 }
+
+// ---- work_893134239b-s1, pass 4 (11 Dec 2026): last uncovered arms --------
+// WHY: session/load and the backend-error path were the only remaining
+// arms of the adapter without wire coverage; declared-work discipline
+// (work_fb464e49b9) — nothing the server can speak should go unasserted.
+
+#[test]
+fn session_load_mirrors_host_session_id() {
+    // WHY: `SESSION_LOAD` is the other host-side arm that mirrors a session
+    // id; pin it alongside `session_new_mirrors_host_session_id` so neither
+    // can drift from the wire contract unnoticed.
+    let sink = FakeSink::new();
+    let mut s = server(sink.clone());
+    s.handle(&andruide::acp::proto::Message::request(
+        15,
+        methods::SESSION_LOAD,
+        json!({ "sessionId": "host-sl-9" }),
+    ));
+    let w = sink.wire();
+    assert_eq!(w.len(), 1);
+    assert_eq!(w[0]["id"], 15);
+    assert_eq!(w[0]["result"]["sessionId"], "host-sl-9");
+    assert!(w[0]["error"].is_null(), "load is accepted when the backend loads");
+}
+
+#[test]
+fn backend_error_speaks_json_rpc_internal_error() {
+    // WHY: FakeBackend.run() asserts the tool name and succeeds; the error
+    // arm of the PROMPT route (backend Err → JSON-RPC internal error) had no
+    // test. A failing backend must surface as -32603 with a message, never
+    // as a silent drop or a fake success (gentle-shell lesson 2).
+    struct FailingBackend;
+    impl ToolBackend for FailingBackend {
+        fn run(&self, _name: &str, _args: &Value) -> Result<Value, String> {
+            Err("fake backend explosion".into())
+        }
+        fn plan(&self) -> Vec<PlanEntry> {
+            vec![]
+        }
+        fn request_permission(&self, _tool: &str, _summary: &str) -> Result<Value, String> {
+            Ok(Value::String("human asked".into()))
+        }
+    }
+    let sink = FakeSink::new();
+    let backend: Arc<dyn ToolBackend> = Arc::new(FailingBackend);
+    let mut s = AndrewAcServer::new(backend, sink.clone() as Arc<dyn Sink>);
+    s.handle(&andruide::acp::proto::Message::request(
+        16,
+        methods::SESSION_PROMPT,
+        json!({ "text": "break it" }),
+    ));
+    let w = sink.wire();
+    assert_eq!(w.len(), 1, "error path emits only the JSON-RPC error");
+    assert_eq!(w[0]["id"], 16);
+    assert_eq!(w[0]["error"]["code"], -32603, "internal error, not method-not-found");
+    assert!(
+        w[0]["error"]["message"].is_string(),
+        "human-readable message survives"
+    );
+    assert!(w[0]["result"].is_null(), "no fake success on backend failure");
+}
