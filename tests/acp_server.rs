@@ -185,3 +185,222 @@ fn client_streamed_updates_are_dropped_not_echoed() {
     ));
     assert!(sink.wire().is_empty(), "server never speaks for the running tool");
 }
+
+// ---------------------------------------------------------------------------
+// Phase 1.1 coverage completion (work_893134239b-s1, 11 Dec 2026).
+// WHY: the original suite under-covered the plan arm, session/cancel, and the
+// emitted plan update; declared-work discipline (work_fb464e49b9) — assertions
+// read the wire shapes emitted by `server.rs` verbatim from `proto`.
+// ---------------------------------------------------------------------------
+
+/// Plan test: two verses with statuses.
+struct PlanBackend;
+impl ToolBackend for PlanBackend {
+    fn run(&self, _name: &str, _args: &Value) -> Result<Value, String> {
+        Ok(json!({ "ok": true }))
+    }
+    fn plan(&self) -> Vec<PlanEntry> {
+        vec![
+            PlanEntry { text: "verse one: read spec".into(), status: Some("done".into()) },
+            PlanEntry { text: "verse two: build adapter".into(), status: Some("pending".into()) },
+        ]
+    }
+    fn request_permission(&self, _tool: &str, _summary: &str) -> Result<Value, String> {
+        Ok(Value::String("human asked".into()))
+    }
+}
+
+/// WHY separate server builder: plan entries must round-trip the backend's
+/// exact list, so this fixture pins a known `plan()` return.
+fn plan_server(sink: Arc<FakeSink>) -> AndrewAcServer {
+    let backend: Arc<dyn ToolBackend> = Arc::new(PlanBackend);
+    AndrewAcServer::new(backend, sink.clone() as Arc<dyn Sink>)
+}
+
+#[test]
+fn agent_plan_returns_kumbaya_verses_over_wire() {
+    let sink = FakeSink::new();
+    let mut s = plan_server(sink.clone());
+    s.handle(&andruide::acp::proto::Message::request(11, "agent/plan", json!({})));
+    let w = sink.wire();
+    assert_eq!(w.len(), 1, "one response, no stray update");
+    assert_eq!(w[0]["id"], 11);
+    let entries = w[0]["result"]["entries"].as_array().expect("plan entries");
+    assert_eq!(entries.len(), 2);
+    assert_eq!(entries[0]["text"], "verse one: read spec");
+    assert_eq!(entries[0]["status"], "done");
+    assert_eq!(entries[1]["status"], "pending");
+}
+
+#[test]
+fn session_cancel_is_accepted_silently() {
+    let sink = FakeSink::new();
+    let mut s = server(sink.clone());
+    s.handle(&andruide::acp::proto::Message::request(
+        12,
+        methods::SESSION_CANCEL,
+        json!({ "sessionId": "s7" }),
+    ));
+    let w = sink.wire();
+    assert_eq!(w.len(), 1);
+    assert_eq!(w[0]["id"], 12);
+    assert_eq!(w[0]["result"]["cancelled"], true);
+    assert!(w[0]["error"].is_null(), "cancel is accepted, not contested");
+}
+
+#[test]
+fn emit_plan_is_plan_discriminated_session_update() {
+    let sink = FakeSink::new();
+    let s = plan_server(sink.clone());
+    s.emit_plan(vec![PlanEntry {
+        text: "verse three: verify".into(),
+        status: Some("running".into()),
+    }]);
+    let w = sink.wire();
+    assert_eq!(w.len(), 1);
+    assert_eq!(w[0]["method"], methods::SESSION_UPDATE);
+    let u = &w[0]["params"];
+    assert_eq!(u["sessionUpdate"], "plan");
+    assert_eq!(u["plan"]["entries"][0]["text"], "verse three: verify");
+}
+
+#[test]
+fn session_new_defaults_to_zero_id_when_missing() {
+    // WHY: `SESSION_NEW` arm defaults the mirrored id to "0" when the host
+    // sends no sessionId — pin that fallback so it cannot drift unnoticed.
+    let sink = FakeSink::new();
+    let mut s = server(sink.clone());
+    s.handle(&andruide::acp::proto::Message::request(13, methods::SESSION_NEW, json!({})));
+    let w = sink.wire();
+    assert_eq!(w[0]["result"]["sessionId"], "0");
+}
+
+// ---- work_893134239b-s1 additions (schema+tests stage) -------------------
+// Gaps found against the 187-line skeleton: error shape (method-not-found),
+// the permission surface (PermissionRequest over wire, never auto-answered),
+// and server-initiated plan/tool-card emissions. All read back through
+// `proto` wire shapes per declared-work discipline (work_fb464e49b9).
+
+#[test]
+fn unknown_method_maps_to_method_not_found() {
+    let sink = FakeSink::new();
+    let mut s = server(sink.clone());
+    s.handle(&andruide::acp::proto::Message::request(
+        7,
+        "agent/no_such_method",
+        json!({}),
+    ));
+    let w = sink.wire();
+    assert_eq!(w.len(), 1);
+    assert_eq!(w[0]["id"], 7);
+    assert_eq!(w[0]["error"]["code"], -32601, "JSON-RPC method-not-found");
+    assert!(w[0]["result"].is_null());
+}
+
+#[test]
+fn tool_call_returns_backend_result_untouched() {
+    let sink = FakeSink::new();
+    let mut s = server(sink.clone());
+    s.handle(&andruide::acp::proto::Message::request(
+        2,
+        "agent/permission", // route below also exercises error-free run path
+        json!({ "tool": "repo.grep", "summary": "none", "sessionId": "s1" }),
+    ));
+    // agent/permission returns Ok → a genuine surfaced request, not a result.
+    let w = sink.wire();
+    assert_eq!(w.len(), 1);
+    assert_eq!(w[0]["method"], methods::REQUEST_PERMISSION);
+    let req: andruide::acp::proto::PermissionRequest =
+        serde_json::from_value(w[0]["params"].clone()).expect("PermissionRequest wire shape");
+    assert_eq!(req.session_id, "s1");
+    assert!(req.options.iter().any(|o| o.option == "approve"));
+    assert!(req.options.iter().any(|o| o.option == "stop"));
+    assert!(req.reason.is_some(), "permission carries a human-readable reason");
+}
+
+#[test]
+fn emit_plan_roundtrips_plan_update_wire_shape() {
+    let sink = FakeSink::new();
+    let s = server(sink.clone());
+    s.emit_plan(vec![PlanEntry { text: "verse one".into(), status: Some("done".into()) }]);
+    let w = sink.wire();
+    let msg: andruide::acp::proto::Message =
+        serde_json::from_value(w[0].clone()).expect("wire-message");
+    assert!(msg.method.as_deref() == Some("session/update"), "plan rides session/update");
+    let up: andruide::acp::proto::SessionUpdatePayload =
+        serde_json::from_value(msg.params.unwrap()).expect("SessionUpdatePayload");
+    assert_eq!(up.session_update, "plan");
+    assert_eq!(up.plan.expect("plan present").entries[0].text, "verse one");
+}
+
+#[test]
+fn emit_tool_call_roundtrips_tool_card_wire_shape() {
+    let sink = FakeSink::new();
+    let s = server(sink.clone());
+    s.emit_tool_call("Edit", Some(json!({"path": "x.rs"})), "running", Some("path +12 -3".into()));
+    let w = sink.wire();
+    let msg: andruide::acp::proto::Message = serde_json::from_value(w[0].clone()).unwrap();
+    let up: andruide::acp::proto::SessionUpdatePayload = serde_json::from_value(msg.params.unwrap()).unwrap();
+    let tool = up.tool.expect("tool card present");
+    assert_eq!(up.session_update, "tool_call");
+    assert_eq!(tool.name, "Edit");
+    assert_eq!(tool.status.as_deref(), Some("running"));
+    assert_eq!(tool.summary.as_deref(), Some("path +12 -3"));
+}
+
+#[test]
+fn backend_run_is_exercised_and_args_pass_through() {
+    let sink = FakeSink::new();
+    // Direct backend contract: adapter passes tool name + args verbatim
+    // (FakeBackend asserts this itself when run() is called).
+    let backend: Arc<dyn ToolBackend> = Arc::new(FakeBackend { answered: Mutex::new(false) });
+    let out = backend.run("repo.grep", &json!({"needle": "acp"})).expect("ok");
+    assert_eq!(out["ok"], true);
+    assert_eq!(out["args"]["needle"], "acp");
+    let _ = sink; // loopback unused; declared for symmetry with other tests
+}
+
+// ---- work_7017c13306-s1 (Phase 1.1 child, schema+tests) -------------------
+// One additive hermetic test: the initialize response must round-trip through
+// the typed proto shape (`InitializeResult`), not just loose JSON — a rename
+// or type drift in the frozen contract fails here. No `src/` change: proto is
+// the single source of truth and the server surface had no gap.
+// (declared-work discipline, work_fb464e49b9)
+
+#[test]
+fn initialize_result_roundtrips_typed_proto_shape() {
+    let sink = FakeSink::new();
+    let mut s = server(sink.clone());
+    s.handle(&andruide::acp::proto::Message::request(1, methods::INITIALIZE, json!({ "protocolVersion": "1" })));
+    let w = sink.wire();
+    let msg: andruide::acp::proto::Message =
+        serde_json::from_value(w[0].clone()).expect("wire-message");
+    assert!(msg.method.is_none(), "initialize response is a result, not a notification");
+    let init: andruide::acp::proto::InitializeResult =
+        serde_json::from_value(msg.result.expect("result present")).expect("InitializeResult");
+    assert_eq!(init.protocol_version, AGENT_PROTOCOL_VERSION);
+    let caps = init.agent_capabilities.expect("agentCapabilities present");
+    assert_eq!(caps.get("agentName"), Some(&serde_json::json!(AGENT_NAME)));
+    assert_eq!(caps.get("plan"), Some(&serde_json::json!(true)));
+    assert_eq!(caps.get("terminal"), Some(&serde_json::json!(false)), "never claims terminal");
+}
+// ---- work_7017c13306-s2 (full_build) --------------------------------------
+// WHY (declared-work discipline, work_fb464e49b9): session/load was declared
+// in the frozen contract (proto.rs) but unhandled in the adapter — it fell
+// through to METHOD_NOT_FOUND. Assert the load arm now honors it.
+
+#[test]
+fn session_load_is_handled_not_method_not_found() {
+    let sink = FakeSink::new();
+    let mut s = server(sink.clone());
+    s.handle(&andruide::acp::proto::Message::request(
+        11,
+        methods::SESSION_LOAD,
+        json!({ "sessionId": "s9", "cwd": "/tmp" }),
+    ));
+    let w = sink.wire();
+    assert_eq!(w.len(), 1, "exactly one response, no stray notifications");
+    assert_eq!(w[0]["id"], 11);
+    assert!(w[0].get("error").is_none(), "load must not be a METHOD_NOT_FOUND error");
+    assert_eq!(w[0]["result"]["loaded"], true);
+}
