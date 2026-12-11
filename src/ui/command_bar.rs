@@ -156,7 +156,8 @@ pub fn plan_input(input: &str, cache: &BoardCache, originating_chat_id: Option<&
         // wrong id spends someone else's tokens (f53 furnace lesson).
         if id.is_none() && rest_of(input).is_some() {
             let prefix = rest_of(input).unwrap_or_default();
-            return Plan::Suggest { verb: Some(verb), prefix, ids: cache.suggest(&prefix, 8) };
+            let ids = cache.suggest(&prefix, 8);
+            return Plan::Suggest { verb: Some(verb), prefix, ids };
         }
         return Plan::Confirm { verb, id };
     }
@@ -186,12 +187,12 @@ pub async fn dispatch_confirm(
             // WHY gate: kick is a claimed run and LLM spend (f53 furnace,
             // burned a full day) — the confirm came in `Plan::Confirm`; the
             // preflight is where a paused/draining valley declines honestly.
-            valley.run_preflight(id).await.map(|p| format!("Preflight for {}: ok={}", id, p.ok))
+            valley.run_preflight(id).await.map(|p| format!("Preflight for {}: claimable={} ({})", id, p.claimable, p.reason))
         }
         (Verb::Stop, Some(id)) => valley
             .stop_item(id, "Stopped from the Ctrl+K command bar")
             .await
-            .map(|s| s.message()),
+            .map(|s| if s.stop_requested { "Stop requested; the valley will wind the run down.".into() } else { "Stop was not accepted by the valley.".into() }),
         (Verb::Pause, _) => Err("pause rides the valley lane once its control lands (Phase 2.2); refused rather than approximated".into()),
         (Verb::Drain, _) => valley
             .drain_state()
@@ -200,7 +201,7 @@ pub async fn dispatch_confirm(
         (Verb::Status, id) => valley
             .work_stats()
             .await
-            .map(|s| format!("{} pending, {} running", s.pending, s.running))
+            .map(|s| format!("{} pending, {} running", s.work.pending, s.work.running))
             .map(|m| match id {
                 Some(id) => format!("{} (filter {})", m, id),
                 None => m,
@@ -222,18 +223,18 @@ pub async fn send_turn(
     // Check the session is live first: a turn to a dead session is a lie
     // about "see the reply stream" (nothing would stream back).
     {
-        let s = session.lock().await;
+        let s = session.lock().expect("session mutex poisoned");
         if s.status == StatusMark::FinishedUnseen {
             return Err("ACP session has closed; start a session before sending turns".into());
         }
     }
-    let mut s = session.lock().await;
+    let mut s = session.lock().expect("session mutex poisoned");
     s.prompt(text).await.map_err(|e| format!("{e}"))
 }
 
 /// Palette stop / Ctrl+C mid-turn: cancel through Phase 1.2's contract.
 pub async fn stop_stream(session: &Arc<Mutex<AcpSession>>) -> Result<(), String> {
-    let mut s = session.lock().await;
+    let mut s = session.lock().expect("session mutex poisoned");
     if s.status == StatusMark::Running {
         s.cancel().await.map_err(|e| format!("{e}"))
     } else {
