@@ -450,3 +450,37 @@ fn backend_error_surfaces_as_json_rpc_error() {
     );
     assert!(w[0]["result"].is_null(), "no fake success on backend failure");
 }
+
+// ------------------------------------------------------------------
+// Stage-1 (work_bff3f62590-s1) additions — the two handle()/mapping arms
+// the prior 19 tests did not pin. Hermetic doubles only (test-hermeticity
+// directive); declares each arm against the schema in src/acp/server.rs.
+// ------------------------------------------------------------------
+
+#[test]
+fn bad_request_error_maps_to_invalid_params_envelope() {
+    // WHY (declared-work 19 Sep 2026): AdapterError::to_message() is a wire
+    // contract edge (INVALID_PARAMS, -32602) that had zero coverage; a drift
+    // here would surface only at runtime in Phase 1.2.
+    let detail = "params failed schema validation".to_string();
+    let msg = andruide::acp::server::AdapterError::BadRequest { id: 41, detail: detail.clone() }
+        .to_message();
+    let v = serde_json::to_value(&msg).expect("wire-serializable");
+    assert_eq!(v["id"], 41);
+    assert_eq!(v["error"]["code"], -32602);
+    assert_eq!(v["error"]["message"], detail);
+}
+
+#[test]
+fn mirrored_tool_call_notification_parsed_without_emission() {
+    // WHY (gentle-shell lesson 2): the server must never speak for the running
+    // tool — a decodable tool_call update from the client must be accepted
+    // (parsed) and dropped, emitting nothing.
+    let sink = FakeSink::new();
+    let mut s = server(sink.clone());
+    s.handle(&Message::notification(
+        "session/update",
+        json!({ "sessionUpdate": "tool_call", "tool": { "name": "repo.grep", "status": "completed" } }),
+    ));
+    assert!(sink.wire().is_empty(), "no echo for the running tool's own card");
+}
