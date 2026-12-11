@@ -2309,3 +2309,23 @@ mod tests {
         assert!(read.messages[1].timestamp.is_some(), "the timestamp rides along");
     }
 }
+
+// ---- work_8ad9febfd6: one source of truth for the fleet count -------------
+// Father's spec note (e) / the 7 Dec incident: the strip's "2 running"
+// (WorkStats.running_items from /work/stats) and the slots gauge could
+// disagree ("0/2 worker slots busy" beside "2 running") because the two
+// numbers were derived from DIFFERENT server maps. These helpers pin the
+// card count, the gauge, and the lane groups to /work/live-capacity's
+// running lists — /work/stats stays for burn/credit numbers only.
+//
+// Lane grouping today: live-capacity's `running` is the item id only; the
+// per-project breakdown the detail page shows comes from the running run
+// summaries the strip already holds (`RunSummary.project`). The count
+// itself stays live-capacity's map — that is the map the gauge shares.
+impl LiveCapacity {
+    /// How many jobs are being worked right now. ONE source of truth shared
+    /// by the card count and the slots gauge.
+    pub fn running_count(&self) -> usize {
+        self.busy_slots()
+    }
+}

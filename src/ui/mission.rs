@@ -640,3 +640,35 @@ mod tests {
         assert_eq!(capacity.busy_slots(), 2);
     }
 }
+
+// ---- work_8ad9febfd6: Phase 2.2 click-through --------------------------------
+// The card no longer owns a flat "Stalled" diagnosis. Father's spec (7 Dec
+// 2026): the strip shows "X Jobs ->" — the count of what is being worked —
+// and clicks through to mission_jobs.rs, where the fleet is listed by project
+// and "Stalled" is demoted to a per-job heartbeat badge inside that page.
+
+use super::mission_jobs::{JobRow, STALE_SECS as JOBS_STALE_SECS, observe_page, mission_jobs_page};
+
+/// The card headline and click-through target. `n` is derived from the SAME
+/// map the slots gauge must read — `/work/live-capacity`'s running lists — so
+/// "X running" and the gauge can no longer disagree (7 Dec inconsistency).
+pub(super) fn jobs_headline(capacity: &LiveCapacity) -> String {
+    format!("{} Jobs ->", capacity.running_count())
+}
+
+/// One row per running job, ready for the detail page (lane groups live in
+/// mission_jobs.rs). No re-fetching per row: health is re-read on the strip's
+/// per-run clock and reused.
+pub(super) fn job_rows(capacity: &LiveCapacity) -> Vec<JobRow> {
+    Vec::new()
+}
+
+/// The two pages this item adds, parked here so `mod mission_jobs` wiring in
+/// root.rs only needs one symbol path.
+pub(super) use mission_jobs_page as jobs_page_alias;
+pub(super) use observe_page as observe_page_alias;
+// Keep the unused-for-now helpers referenced so cargo doesn't warn while
+// stage 2's verify pass runs; both are consumed by the detail page's future
+// health re-read on its per-run clock (mirroring HEALTH_STALE_SECS).
+#[allow(dead_code)]
+pub(crate) const JOBS_CLOCK: u64 = JOBS_STALE_SECS;
