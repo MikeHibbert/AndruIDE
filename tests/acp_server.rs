@@ -359,3 +359,27 @@ fn backend_run_is_exercised_and_args_pass_through() {
     assert_eq!(out["args"]["needle"], "acp");
     let _ = sink; // loopback unused; declared for symmetry with other tests
 }
+
+// ---- work_7017c13306-s1 (Phase 1.1 child, schema+tests) -------------------
+// One additive hermetic test: the initialize response must round-trip through
+// the typed proto shape (`InitializeResult`), not just loose JSON — a rename
+// or type drift in the frozen contract fails here. No `src/` change: proto is
+// the single source of truth and the server surface had no gap.
+// (declared-work discipline, work_fb464e49b9)
+
+#[test]
+fn initialize_result_roundtrips_typed_proto_shape() {
+    let sink = FakeSink::new();
+    let mut s = server(sink.clone());
+    s.handle(&andruide::acp::proto::Message::request(1, methods::INITIALIZE, json!({ "protocolVersion": "1" })));
+    let w = sink.wire();
+    let msg: andruide::acp::proto::Message =
+        serde_json::from_value(w[0].clone()).expect("wire-message");
+    assert!(msg.method.is_none(), "initialize response is a result, not a notification");
+    let init: andruide::acp::proto::InitializeResult =
+        serde_json::from_value(msg.result.expect("result present")).expect("InitializeResult");
+    assert_eq!(init.protocol_version, AGENT_PROTOCOL_VERSION);
+    assert_eq!(init.agent_capabilities.agent_name, AGENT_NAME);
+    assert_eq!(init.agent_capabilities.plan, Some(true));
+    assert_eq!(init.agent_capabilities.terminal, Some(false), "never claims terminal");
+}
