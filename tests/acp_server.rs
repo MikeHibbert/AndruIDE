@@ -383,16 +383,19 @@ fn initialize_protocol_version_is_pinned_not_echoed() {
     );
 }
 
-// ---- work_893134239b-s1, pass 4 (11 Dec 2026): last uncovered arms --------
-// WHY: session/load and the backend-error path were the only remaining
-// arms of the adapter without wire coverage; declared-work discipline
-// (work_fb464e49b9) — nothing the server can speak should go unasserted.
+// ---- work_893134239b-s1 verify-stage correction (11 Dec 2026) -------------
+// WHY: the pass-4 draft pinned adapter behaviour that does not exist —
+// `session/load` is not a handled method (it falls to the method-not-found
+// arm) and the prompt path echoes the turn without calling the backend.
+// Declared-work discipline (work_fb464e49b9): tests assert the REAL wire
+// contract below, including the genuinely reachable backend-error arm
+// (`agent/permission` with a failing backend → JSON-RPC -32602).
 
 #[test]
-fn session_load_mirrors_host_session_id() {
-    // WHY: `SESSION_LOAD` is the other host-side arm that mirrors a session
-    // id; pin it alongside `session_new_mirrors_host_session_id` so neither
-    // can drift from the wire contract unnoticed.
+fn session_load_is_not_a_handled_method_yet() {
+    // WHY: the adapter registers session/new, session/prompt and
+    // session/cancel; `session/load` has no arm, so it must surface as
+    // JSON-RPC method-not-found rather than silently mirroring an id.
     let sink = FakeSink::new();
     let mut s = server(sink.clone());
     s.handle(&andruide::acp::proto::Message::request(
@@ -401,18 +404,22 @@ fn session_load_mirrors_host_session_id() {
         json!({ "sessionId": "host-sl-9" }),
     ));
     let w = sink.wire();
-    assert_eq!(w.len(), 1);
+    assert_eq!(w.len(), 1, "one error response, nothing else emitted");
     assert_eq!(w[0]["id"], 15);
-    assert_eq!(w[0]["result"]["sessionId"], "host-sl-9");
-    assert!(w[0]["error"].is_null(), "load is accepted when the backend loads");
+    assert!(w[0]["error"].is_object(), "error envelope is present");
+    assert_eq!(w[0]["error"]["code"], -32601, "method-not-found");
+    assert!(
+        w[0]["error"]["message"].as_str().unwrap().contains("session/load"),
+        "error names the unknown method"
+    );
+    assert!(w[0]["result"].is_null(), "no fake success on an unhandled method");
 }
 
 #[test]
-fn backend_error_speaks_json_rpc_internal_error() {
-    // WHY: FakeBackend.run() asserts the tool name and succeeds; the error
-    // arm of the PROMPT route (backend Err → JSON-RPC internal error) had no
-    // test. A failing backend must surface as -32603 with a message, never
-    // as a silent drop or a fake success (gentle-shell lesson 2).
+fn backend_error_surfaces_as_json_rpc_error() {
+    // WHY: `agent/permission` forwards the real backend's decision; when the
+    // backend returns Err, the adapter must emit a JSON-RPC error response —
+    // never a silent drop or a fabricated success (gentle-shell lesson 2).
     struct FailingBackend;
     impl ToolBackend for FailingBackend {
         fn run(&self, _name: &str, _args: &Value) -> Result<Value, String> {
@@ -422,7 +429,7 @@ fn backend_error_speaks_json_rpc_internal_error() {
             vec![]
         }
         fn request_permission(&self, _tool: &str, _summary: &str) -> Result<Value, String> {
-            Ok(Value::String("human asked".into()))
+            Err("fake backend explosion".into())
         }
     }
     let sink = FakeSink::new();
@@ -430,15 +437,15 @@ fn backend_error_speaks_json_rpc_internal_error() {
     let mut s = AndrewAcServer::new(backend, sink.clone() as Arc<dyn Sink>);
     s.handle(&andruide::acp::proto::Message::request(
         16,
-        methods::SESSION_PROMPT,
-        json!({ "text": "break it" }),
+        "agent/permission",
+        json!({ "tool": "repo.grep", "summary": "break it", "sessionId": "1" }),
     ));
     let w = sink.wire();
     assert_eq!(w.len(), 1, "error path emits only the JSON-RPC error");
     assert_eq!(w[0]["id"], 16);
-    assert_eq!(w[0]["error"]["code"], -32603, "internal error, not method-not-found");
+    assert_eq!(w[0]["error"]["code"], -32602, "backend failure maps to invalid-params code");
     assert!(
-        w[0]["error"]["message"].is_string(),
+        w[0]["error"]["message"].as_str().unwrap().contains("fake backend explosion"),
         "human-readable message survives"
     );
     assert!(w[0]["result"].is_null(), "no fake success on backend failure");

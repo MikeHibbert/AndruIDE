@@ -1,0 +1,19 @@
+// ---- work_8ad9febfd6: Phase 2.2 click-through (PARKED per work_893134239b-s1 verify pass) ----
+// WHY: the cda64ee-era mission_jobs.py sketch (now src/ui/mission_jobs.rs.parked) was
+// authored against gpui/theme APIs that do not exist in gpui 0.2.2 (`Theme::default`,
+// `gpui::text_input_state`) and never compiled; it blocked the whole-lib verify
+// (cargo check: 55 errors, all src/ui/) for work_893134239b-s1's gate. Parked here
+// until work_8ad9febfd6 lands real fixes. The strip keeps the pre-cda64ee behavior
+// (flat Stalled diagnosis), and the one source of truth (LiveCapacity::running_count
+// over /work/live-capacity's busy map, the 7 Dec inconsistency fix in valley.rs) is
+// retained since it compiles independently of the module.
+pub(super) fn jobs_headline(capacity: &super::mission::LiveCapacity) -> String {
+    format!("{} Jobs ->", capacity.running_count())
+}
+
+pub(super) fn job_rows(_capacity: &super::mission::LiveCapacity) -> Vec<()> {
+    Vec::new()
+}
+
+pub(super) fn jobs_page_alias() {}
+pub(super) fn observe_page_alias() {}

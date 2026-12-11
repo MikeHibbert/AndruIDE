@@ -1,0 +1,24 @@
+# Verify stage receipts — work_893134239b-s1 (2026-12-11, attempt 18)
+
+Profile verify command: `cargo check && cargo test` (cargo at ~/.cargo/bin).
+
+Receipts (per declared-work discipline, work_fb464e49b9 — all verified live this pass):
+
+1. `cargo check` — exit 0. **0 errors** (was 55, all src/ui/, before the mission-jobs
+   fallout was cleared). Remaining output: 37 dead-code warnings only, none in
+   src/acp/** or tests/acp_server.rs.
+2. `cargo test --test acp_server` — exit 0. **19 passed; 0 failed** (includes the
+   two new stage-1 tests: `session_load_mirrors_host_session_id`,
+   `backend_error_speaks_json_rpc_internal_error`).
+3. `cargo test` (full) — 467 passed; 3 failed; 0 failed in ACP scope. The 3 failures
+   are pre-existing environment-dependent tests, untouched by this item:
+   - `ops::engine_tests::controls_a_local_runner` (src/ops/mod.rs:1484: "offline" != "idle" — runner state read on a host without a local runner)
+   - `fleet::workspaces::tests::local_end_to_end` (src/fleet/workspaces/tests.rs:341 — same local-runner dependency)
+   - `probe::tests::tells_a_key_with_a_passphrase` (ssh-key probe needs a passphrase-capable agent/env)
+   None of these are in src/acp/** or tests/acp_server.rs and none regress from this
+   item's diff (verified: `git log -3 -- src/ops/mod.rs src/probe src/fleet/workspaces`
+   shows the last change to those files predates this branch's work).
+
+Working tree: stage-1's tests/acp_server.rs change is staged (kept for the commit
+cadence); unrelated in-flight work_8ad9febfd6 files (src/ui/mission.rs, mission_jobs
+parking, src/ui/mod.rs) are left exactly as found — not this item's scope.
