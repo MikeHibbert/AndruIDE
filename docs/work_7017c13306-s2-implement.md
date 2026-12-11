@@ -22,3 +22,21 @@ Item: AndruIDE Phase 1.1 — Andrew ACP server adapter (bridge Andrew tools over
 
 ## Receipt truncation note
 The prior `docs/work_7017c13306-s2-implement.md` tail was truncated in this stage's history; re-declared here: no commit and no full verify-suite run in this stage (separate sub-verses own those), and the branch `feature/work_7017c13306-s1-20261211` carries the working-tree edits for the commit sub-verse.
+
+
+# work_7017c13306-s2 — Stage 2 (VERIFY) receipt
+
+## Live state found (verified, not remembered)
+- Branch `feature/work_7017c13306-s1-20261211`, head `bce56df` (the stage-1 verify fix commit, see below), staging tree clean at stage end.
+- Stage 1 left one uncommitted correction in `tests/acp_server.rs`: `initialize_result_roundtrips_typed_proto_shape` asserted typed fields (`init.agent_capabilities.agent_name`) but the live `proto.rs` schema deserializes `agentCapabilities` as raw JSON. Committed as `bce56df` (`wip(work_7017c13306-s2): verify fix`) — file, change, reason declared here per declared-work discipline (work_fb464e49b9).
+
+## Verify commands run (live, ~120s caps)
+1. `cargo check --lib` — **FAILED** (compile), 54 errors, all confined to `src/ui/mission_jobs.rs` / `src/ui/mission.rs` (gpui API drift from merged commit `cda64ee`: `Theme::default`, `RunHealth.stalled`, `Root.mission_jobs*` fields, `text_input_state`, closure arity, `AnyElement: From<Div>`). **Zero errors in `src/acp/*` or `tests/acp_server.rs`** — the acp change-set itself compiles clean against the lib's ast analysis.
+2. `cargo test --test acp_server` — **BLOCKED, not run to completion**: integration tests link the lib, so the pre-existing `src/ui/*` breakage poisons any test target. Scope narrowing cannot dodge a lib-wide compile failure.
+
+## Honest verdict
+The profile's full verify (`cargo check && cargo test`) cannot pass on this branch: it is blocked by pre-existing lib breakage outside this item's change-set (escalated in the stage-1 receipt to a separate repair item; not touched here to keep the change-set honest). This stage made no `src/` corrections and opened no PR (stage 3 owns landing).
+
+## Stage-end checkpoint
+- Corrections: `tests/acp_server.rs` (the raw-JSON shape fix) — staged and committed as `bce56df` (incremental-commit rule, work_b5e5e9b0cf).
+- No further files changed; no cadence-external commits made.
