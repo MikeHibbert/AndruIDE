@@ -16,7 +16,7 @@
 use serde_json::{json, Value};
 use std::sync::{Arc, Mutex};
 
-use andruide::acp::proto::{methods, PlanEntry, AGENT_NAME, AGENT_PROTOCOL_VERSION};
+use andruide::acp::proto::{methods, Message, PlanEntry, AGENT_NAME, AGENT_PROTOCOL_VERSION};
 use andruide::acp::server::{AndrewAcServer, Sink, ToolBackend};
 
 /// WHY (test-hermeticity directive): in-memory loopback — no stdio, no live
