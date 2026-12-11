@@ -83,7 +83,7 @@ impl Root {
                 .await
                 .unwrap_or_else(|e| Err(e.to_string()));
             let result = capacity
-                /* WHY running_by_project was a cda64ee-era helper; slots carry the item now */ .map(|c: LiveCapacity| c.busy_slots())
+                .map(|c: LiveCapacity| c.running_by_project())
                 .map_err(|e| format!("the capacity: {e}"));
             let _ = this.update(cx, |this, cx| {
                 this.mission_jobs = Some(match result {
@@ -119,7 +119,7 @@ impl Root {
             None => div().child(spinner()).into(),
             Some(Load::Loading) => div().child(spinner()).into(),
             Some(Load::Failed(e)) => div()
-                .text_color(theme.error)
+                .text_color(theme.danger)
                 .child(SharedString::from(format!("could not read the valley: {e}")))
                 .into(),
             Some(Load::Ready(_groups)) => self.mission_jobs_lanes(cx).into(),
@@ -136,7 +136,7 @@ impl Root {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("Active jobs by project"),
                     )
-                    .child(div().text_color(theme.text_muted).child("per /work/live-capacity")),
+                    .child(div().text_color(theme.muted).child("per /work/live-capacity")),
             )
             .child(body)
     }
@@ -154,7 +154,7 @@ impl Root {
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.text_muted)
+                            .text_color(theme.muted)
                             .child(SharedString::from(project.clone())),
                     );
                 for row in rows {
@@ -182,7 +182,7 @@ impl Root {
                             .child(
                                 div()
                                     .text_xs()
-                                    .text_color(theme.text_muted)
+                                    .text_color(theme.muted)
                                     .child(SharedString::from(label.to_string())),
                             ),
                     );
@@ -255,13 +255,13 @@ impl Root {
         let theme = Theme::default();
 
         if self.observe_run.is_none() {
-            return card().child(div().text_color(theme.text_muted).child("no run selected"));
+            return card().child(div().text_color(theme.muted).child("no run selected"));
         }
 
         let transcript: AnyElement = match self.observe.clone() {
             None | Some(Load::Loading) => div().child(spinner()).into(),
             Some(Load::Failed(e)) => div()
-                .text_color(theme.error)
+                .text_color(theme.danger)
                 .child(SharedString::from(format!("could not read the run: {e}")))
                 .into(),
             Some(Load::Ready(_detail)) => self.render_transcript(cx).into(),
@@ -318,7 +318,7 @@ impl Root {
                             div()
                                 .font_family(mono_font())
                                 .text_sm()
-                                .text_color(theme.text_muted)
+                                .text_color(theme.muted)
                                 .child(SharedString::from(verse.status.clone())),
                         )
                         .child(
@@ -335,7 +335,7 @@ impl Root {
                         .mt_2()
                         .font_family(mono_font())
                         .text_xs()
-                        .text_color(theme.text_muted)
+                        .text_color(theme.muted)
                         .child(SharedString::from(tail.join("\n"))),
                 );
             }
