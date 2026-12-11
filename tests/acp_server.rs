@@ -359,3 +359,26 @@ fn backend_run_is_exercised_and_args_pass_through() {
     assert_eq!(out["args"]["needle"], "acp");
     let _ = sink; // loopback unused; declared for symmetry with other tests
 }
+
+// ---- work_893134239b-s1, pass 3 (11 Dec 2026): version-pinning arm --------
+// WHY: the initialize suite only sent protocolVersion "1" (the happy path);
+// a client offering a mismatched version is the last uncovered arm of the
+// INITIALIZE route. Declared-work discipline (work_fb464e49b9): the server
+// must pin its own frozen version, never echo the client's back.
+#[test]
+fn initialize_protocol_version_is_pinned_not_echoed() {
+    let sink = FakeSink::new();
+    let mut s = server(sink.clone());
+    s.handle(&andruide::acp::proto::Message::request(
+        14,
+        methods::INITIALIZE,
+        json!({ "protocolVersion": "99", "capabilities": {} }),
+    ));
+    let w = sink.wire();
+    assert_eq!(w.len(), 1);
+    assert_eq!(w[0]["id"], 14);
+    assert_eq!(
+        w[0]["result"]["protocolVersion"], AGENT_PROTOCOL_VERSION,
+        "server answers with its own frozen v1, never the client's 99"
+    );
+}
