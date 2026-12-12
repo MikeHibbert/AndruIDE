@@ -685,6 +685,10 @@ pub struct Root {
     pub(super) acp_status_message: Option<String>,
     pub(super) acp_draft: Option<String>,
     pub(super) andrew_graph: Option<(String, Vec<crate::valley::ChatNode>)>,
+    /// The conversation's own scroll. WHY (Father, 12 Dec 2026: "it doesnt
+    /// scroll the chat"): the chat page stopped scrolling itself so the
+    /// composer can stay put, so its last turn scrolls this to the bottom.
+    pub(super) andrew_talk_scroll: ScrollHandle,
     /// A turn is in flight on this session key: the composer shows Stop
     /// (interrupt) and the transcript polls live until it lands.
     pub(super) andrew_flight: Option<String>,
@@ -999,6 +1003,7 @@ impl Root {
             acp_status_message: None,
             acp_draft: None,
             andrew_graph: None,
+            andrew_talk_scroll: ScrollHandle::new(),
             andrew_flight: None,
             andrew_prefill: None,
             valley_join_input: None,
