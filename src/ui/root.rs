@@ -2944,7 +2944,12 @@ impl Root {
                     .child(self.nav_item("nav-jobs", "workflow", kit::tiles::JOBS, "Jobs", Some(s.counts.queued + s.counts.running), Route::Jobs, "jobs", cx))
                     // The Torches page is off the nav (Father, 12 Nov 2026:
                     // work hands to Andrew through the chat, so the page is
-                    // redundant; Route::Boxes stays for deep links).                    .child(self.nav_item("nav-github", "agent-github", super::github::TILE, "GitHub", self.gh.waiting(), Route::Github, "github", cx))
+                    // redundant; Route::Boxes stays for deep links).
+                    // WHY this sits on its own line (UI scan 12 Dec 2026, F1):
+                    // it used to share the comment line above, so the whole
+                    // row was commented out and the GitHub page — inbox,
+                    // repos, items — became unreachable, badge and all.
+                    .child(self.nav_item("nav-github", "agent-github", super::github::TILE, "GitHub", self.gh.waiting(), Route::Github, "github", cx))
                     .child(self.nav_item("nav-usage", "gauge", kit::tiles::USAGE, "Usage", None, Route::Usage, "usage", cx))
                     // The work board is the work board - no bare "Valley"
                     // label, and 'flame' isn't in the bundled icon set so
