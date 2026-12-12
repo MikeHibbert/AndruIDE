@@ -1,9 +1,0 @@
-# WHY: The implement verse's verify pair (cargo check / cargo test) timed out at
-# 1200s against an absent, cold target dir — every run recompiled the full
-# GPUI-scale dependency graph from zero (evidence: per-step tail 633.693,
-# 1200.198; `ls target` empty). Pinning build.target-dir to a persistent path
-# below the workspace root means the first compile warms the cache once and all
-# subsequent cargo invocations are incremental, regardless of which exec path
-# or env the verse uses. Environmental fix only — no code or watchdog changes.
-[build]
-target-dir = "/data/workspace/codex/AndruIDE_target"
