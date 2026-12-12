@@ -3,6 +3,7 @@
 //! issue or pull request in full, with one click to hand it to an agent.
 
 use std::collections::{HashMap, HashSet};
+use std::time::Instant;
 
 use gpui::{AnyElement, ClipboardItem, Context, Entity, FontWeight, Hsla, MouseButton, SharedString, Window, div, prelude::*, px};
 
@@ -23,6 +24,10 @@ pub const TILE: (u32, u32) = (0x3a3f47, 0x16191d);
 const LIST_WIDTH: f32 = 290.;
 /// The grouped list's bucket for other people's repositories shared with you.
 const SHARED: &str = "@shared";
+
+/// How long an armed merge waits for its second press. Merge is the one write
+/// on this page that changes main, so one click may never send it.
+const LAND_ARM_SECS: u64 = 60;
 
 /// Owner groups start open and are folded by listing them; the shared group
 /// starts folded and is opened by listing it.
@@ -190,6 +195,12 @@ pub struct GithubUi {
     /// Conversations this run of the app has already sent an opener for, so
     /// returning to one doesn't re-ask Andrew.
     pub(super) andrew_opened: HashSet<String>,
+    /// The landing desk (docs/andruide-status.md item 2, Father 12 Dec 2026):
+    /// the note box each pull request keeps, the pull request whose merge
+    /// waits for a second press, and the ones being written to GitHub.
+    pub(super) land_note: HashMap<(String, u64), Entity<TextInput>>,
+    pub(super) land_armed: Option<(String, u64, Instant)>,
+    pub(super) land_busy: HashSet<(String, u64)>,
 }
 
 /// One turn in a "Review with Andrew" conversation.
@@ -421,6 +432,105 @@ impl Root {
     /// session in a checkout of its repository, or in a new workspace with a
     /// fresh clone (chosen up front, or when there's no checkout); or an issue
     /// to an agent in a box, that works on it by itself.
+    /// Answers a pull request as the reviewer: approve, or ask for changes.
+    ///
+    /// WHY it draws GitHub's own answer afterwards (item 2 of
+    /// docs/andruide-status.md, Father 12 Dec 2026): a review is a write on
+    /// someone else's pull request, and the page must show what GitHub now
+    /// holds, not what the app hoped it sent.
+    fn gh_review(&mut self, repo: String, number: u64, event: &'static str, cx: &mut Context<Self>) {
+        let key = (repo.clone(), number);
+        if !self.gh.land_busy.insert(key.clone()) {
+            return;
+        }
+        let note = self
+            .gh
+            .land_note
+            .get(&key)
+            .map(|input| input.read(cx).text().trim().to_string())
+            .unwrap_or_default();
+        if event == "REQUEST_CHANGES" && note.is_empty() {
+            self.gh.land_busy.remove(&key);
+            self.notify_user("Say what needs changing first: GitHub wants a note with a request for changes.", true, cx);
+            cx.notify();
+            return;
+        }
+        let engine = self.engine.clone();
+        let reference = format!("{repo}#{number}");
+        let job = engine.runtime().spawn({
+            let engine = engine.clone();
+            let reference = reference.clone();
+            async move {
+                api::github_review(&engine, api::ReviewRequest { reference, event: event.to_string(), body: note }).await
+            }
+        });
+        let task = cx.spawn(async move |this, cx| {
+            let result = job.await.unwrap_or_else(|e| Err(api::ApiError::invalid(e.to_string())));
+            let _ = this.update(cx, |this, cx| {
+                this.gh.land_busy.remove(&key);
+                match result {
+                    Ok(out) => {
+                        this.gh.items.insert(key.clone(), Load::Ready(out.detail));
+                        if let Some(input) = this.gh.land_note.get(&key).cloned() {
+                            input.update(cx, |input, cx| input.set_text("", cx));
+                        }
+                        this.notify_user(out.note, false, cx);
+                    }
+                    Err(e) => this.notify_user(e.message, true, cx),
+                }
+                cx.notify();
+            });
+        });
+        self.track(task);
+    }
+
+    /// Merges a pull request, arming first so one press cannot land a branch
+    /// (the app's own rule for every terminal action).
+    fn gh_merge(&mut self, repo: String, number: u64, cx: &mut Context<Self>) {
+        let key = (repo.clone(), number);
+        if !self.gh.land_busy.insert(key.clone()) {
+            return;
+        }
+        let armed = self
+            .gh
+            .land_armed
+            .as_ref()
+            .is_some_and(|(r, n, at)| *r == repo && *n == number && at.elapsed().as_secs() < LAND_ARM_SECS);
+        if !armed {
+            self.gh.land_busy.remove(&key);
+            self.gh.land_armed = Some((repo.clone(), number, Instant::now()));
+            self.notify_user(
+                format!("Merging {repo}#{number} changes main. Press Merge again within {LAND_ARM_SECS}s to send it."),
+                false,
+                cx,
+            );
+            cx.notify();
+            return;
+        }
+        self.gh.land_armed = None;
+        let engine = self.engine.clone();
+        let reference = format!("{repo}#{number}");
+        let job = engine.runtime().spawn({
+            let engine = engine.clone();
+            async move { api::github_merge(&engine, api::MergeRequest { reference, method: "squash".into() }).await }
+        });
+        let task = cx.spawn(async move |this, cx| {
+            let result = job.await.unwrap_or_else(|e| Err(api::ApiError::invalid(e.to_string())));
+            let _ = this.update(cx, |this, cx| {
+                this.gh.land_busy.remove(&key);
+                match result {
+                    Ok(out) => {
+                        this.gh.items.insert(key.clone(), Load::Ready(out.detail));
+                        this.notify_user(out.note, false, cx);
+                    }
+                    Err(e) => this.notify_user(e.message, true, cx),
+                }
+                cx.notify();
+            });
+        });
+        self.track(task);
+    }
+
     fn gh_to_agent(&mut self, d: &Detail, how: Handoff, window: &mut Window, cx: &mut Context<Self>) {
         let it = &d.item;
         if how == Handoff::Box {
@@ -1546,6 +1656,59 @@ impl Root {
                         Some(false) => "No (conflicts)",
                         None => "Checking…",
                     }))),
+            );
+        }
+        // The landing desk (item 2 of docs/andruide-status.md): before this,
+        // landing a pull request meant leaving AndruIDE for GitHub's web page.
+        if it.pull_request && it.state == "open" {
+            let key = (repo.to_string(), number);
+            let note = self
+                .gh
+                .land_note
+                .entry(key.clone())
+                .or_insert_with(|| cx.new(|cx| TextInput::new(cx, "what needs changing…")))
+                .clone();
+            let busy = self.gh.land_busy.contains(&key);
+            let armed = self
+                .gh
+                .land_armed
+                .as_ref()
+                .is_some_and(|(r, n, at)| *r == repo && *n == number && at.elapsed().as_secs() < LAND_ARM_SECS);
+            let (for_approve, for_changes, for_merge) = (repo.to_string(), repo.to_string(), repo.to_string());
+            body = body.child(
+                card(theme)
+                    .p(px(14.))
+                    .flex_col()
+                    .gap(px(8.))
+                    .child(div().text_size(px(11.)).font_weight(FontWeight::MEDIUM).text_color(theme.text_muted).child("LAND IT"))
+                    .child(div().text_size(px(11.5)).text_color(theme.text_muted).child(
+                        "Approve, ask for changes or merge as yourself on GitHub. The note goes with a request for changes. Merge asks twice; nothing here merges by itself.",
+                    ))
+                    .child(div().flex().items_center().gap(px(8.)).child(div().flex_1().min_w(px(0.)).child(note)))
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .items_center()
+                            .gap(px(8.))
+                            .child(
+                                Button::new(("gh-approve", number), "Approve")
+                                    .disabled(busy)
+                                    .on_click(cx.listener(move |this, _, _, cx| this.gh_review(for_approve.clone(), number, "APPROVE", cx))),
+                            )
+                            .child(
+                                Button::new(("gh-changes", number), "Request changes")
+                                    .disabled(busy)
+                                    .on_click(cx.listener(move |this, _, _, cx| this.gh_review(for_changes.clone(), number, "REQUEST_CHANGES", cx))),
+                            )
+                            .child(
+                                Button::new(("gh-merge", number), if armed { "Merge now" } else { "Merge (squash)" })
+                                    .style(if armed { ButtonStyle::Primary } else { ButtonStyle::Outlined })
+                                    .disabled(busy)
+                                    .on_click(cx.listener(move |this, _, _, cx| this.gh_merge(for_merge.clone(), number, cx))),
+                            )
+                            .when(busy, |d| d.child(spinner(SharedString::from(format!("gh-land-{number}")), 13., theme.accent))),
+                    ),
             );
         }
         body = body.child(card(theme).p(px(16.)).child(markdown(theme, &d.body, width - 32.)));

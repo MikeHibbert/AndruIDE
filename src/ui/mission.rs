@@ -19,13 +19,18 @@ use super::github::Load;
 use super::kit::{Button, card, spinner};
 use super::root::{Root, Route};
 use super::theme::{mono_font, Theme};
-use crate::valley::{LiveCapacity, RunHealth, Valley, WorkStats};
+use crate::valley::{CostCurrent, LiveCapacity, RunHealth, Valley, WorkStats};
 
 /// What one pass of the strip reads. Both are cheap server reads: /work/stats
 /// is 0.2 KB and ~17 ms, live-capacity a few KB (measured 20 Nov 2026).
 pub(super) struct Mission {
     pub stats: WorkStats,
     pub capacity: LiveCapacity,
+    /// The money line (docs/andruide-status.md item 4, Father 12 Dec 2026):
+    /// today against the ceiling, from `/cost/current`, the one small priced
+    /// read. None on an Andrew older than that route; the card then says only
+    /// what the capacity read carried.
+    pub cost: Option<CostCurrent>,
 }
 
 /// How often the strip re-reads. Short enough that the burn is the day's real
@@ -55,14 +60,17 @@ impl Root {
         let job = self.engine.runtime().spawn(async move {
             let stats = valley.work_stats().await;
             let capacity = valley.live_capacity().await;
-            (stats, capacity)
+            // Best effort: this Andrew may predate the route. The strip keeps
+            // drawing the burn it got rather than failing the whole read.
+            let cost = valley.cost_current().await.ok();
+            (stats, capacity, cost)
         });
         let task = cx.spawn(async move |this, cx| {
-            let (stats, capacity) = job
+            let (stats, capacity, cost) = job
                 .await
-                .unwrap_or_else(|e| (Err(e.to_string()), Err(e.to_string())));
+                .unwrap_or_else(|e| (Err(e.to_string()), Err(e.to_string()), None));
             let result = match (stats, capacity) {
-                (Ok(stats), Ok(capacity)) => Ok(Mission { stats, capacity }),
+                (Ok(stats), Ok(capacity)) => Ok(Mission { stats, capacity, cost }),
                 (Err(e), _) => Err(format!("the stats: {e}")),
                 (_, Err(e)) => Err(format!("the capacity: {e}")),
             };
@@ -173,7 +181,7 @@ impl Root {
             Some(Load::Failed(e)) => failed_card(theme, "The board's counts", e),
         };
         let burn: AnyElement = match &self.mission {
-            Some(Load::Ready(m)) => burn_card(theme, &m.capacity),
+            Some(Load::Ready(m)) => burn_card(theme, &m.capacity, m.cost.as_ref()),
             _ => div().into_any_element(),
         };
         // Phase 2.2 (work_d4be526baa): the card's "X jobs ->" is a way in,
@@ -323,9 +331,19 @@ fn board_card(theme: &Theme, stats: &WorkStats) -> AnyElement {
         .into_any_element()
 }
 
-fn burn_card(theme: &Theme, capacity: &LiveCapacity) -> AnyElement {
+fn burn_card(theme: &Theme, capacity: &LiveCapacity, cost: Option<&CostCurrent>) -> AnyElement {
     let burn = &capacity.burn;
     if burn.cost_usd <= 0.0 && burn.cost_basis.is_none() {
+        // No burn block in the capacity read: `/cost/current` may still know
+        // the day's total, and it is Andrew's own figure, not a guess.
+        if let Some(cost) = cost {
+            let today = cost.today.cost_display.max(cost.today.cost_usd);
+            return strip_card(theme)
+                .child(label(theme, "Today's burn"))
+                .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).font_family(mono_font()).child(format!("${today:.2}")))
+                .child(detail(theme, cost.line()))
+                .into_any_element();
+        }
         return strip_card(theme)
             .child(label(theme, "Today's burn"))
             .child(div().text_size(px(13.)).text_color(theme.text_muted).child("Andrew didn't report today's burn."))
@@ -341,6 +359,18 @@ fn burn_card(theme: &Theme, capacity: &LiveCapacity) -> AnyElement {
     let mut card = strip_card(theme)
         .child(label(theme, "Today's burn"))
         .child(money);
+    // The ceiling line (item 4): today against the day's cap, and what is
+    // left, in the valley's own currency and arithmetic.
+    if let Some(cost) = cost {
+        if cost.ceiling > 0.0 || cost.over_ceiling {
+            card = card.child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(if cost.over_ceiling { theme.warning } else { theme.text_placeholder })
+                    .child(cost.line()),
+            );
+        }
+    }
     if let Some(cash) = burn.cash_usd {
         card = card.child(detail(theme, format!("${cash:.2} cash at the plan's rate")));
     }
