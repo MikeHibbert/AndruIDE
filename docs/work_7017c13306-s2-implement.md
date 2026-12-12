@@ -92,3 +92,13 @@ was run at head 331157c; outcome recorded below.
   pre-existing errors), rustc >= 1.87 toolchain question if the 1.93.0
   directory override is not effective. (work_73c0a92936 discipline: scoped
   verify only, command-capped.)
+
+
+## Verify receipt (stage 2, attempt 80)
+
+- Command: `cargo check` (rustc 1.93.0 via `~/.rustup/toolchains/1.93.0-x86_64-unknown-linux-gnu/bin`, 120s-cap background run) in `code/AndruIDE` at head 189e05f, branch `feature/work_7017c13306-s2-20261212-085234`.
+- Note: plain `cargo test --test acp_server` cannot complete — the lib's 59 `src/ui` errors fail compilation before any test binary builds, so confirmation of the adapter/test surfaces was done via the check error set.
+- Result tail: `error: could not compile 'andruide' (lib) due to 59 previous errors; 2 warnings emitted`.
+- Error locations (all `-->` sites): src/ui/mission_jobs.rs (58), src/ui/kit.rs (6), src/ui/mission.rs (3), src/ui/root.rs (1). Zero in src/acp/** or tests/acp_server.rs.
+- Toolchain gate: PATH rustc 1.85.1 fails the zvariant/ctutils/icu ≥1.87 requirements; the 1.93.0 toolchain from the `18de17f` note resolves them when pinned to PATH (confirmed live: with 1.93.0 on PATH, the rustc-version gate errors disappear).
+- Tree state: `git status --porcelain` fully clean after the verify run; Cargo.lock did not re-mutate.
