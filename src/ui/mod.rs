@@ -23,11 +23,7 @@ mod kit;
 mod logs;
 mod menu;
 mod mission;
-<<<<<<< HEAD
-pub mod mission_jobs;
-=======
 mod mission_jobs;
->>>>>>> origin/main
 mod notify;
 mod move_dialog;
 mod overview;

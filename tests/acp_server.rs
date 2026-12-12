@@ -371,35 +371,13 @@ fn backend_run_is_exercised_and_args_pass_through() {
 fn initialize_result_roundtrips_typed_proto_shape() {
     let sink = FakeSink::new();
     let mut s = server(sink.clone());
-<<<<<<< HEAD
-=======
     // WHY (declared-work discipline, work_fb464e49b9): plan:true is an ECHO of
 // the client's own advertisement (server.rs INITIALIZE arm), so the typed
 // roundtrip must send capabilities like the older raw-JSON test does.
->>>>>>> origin/main
     s.handle(&andruide::acp::proto::Message::request(1, methods::INITIALIZE, json!({ "protocolVersion": "1", "capabilities": { "plan": {} } })));
     let w = sink.wire();
     let msg: andruide::acp::proto::Message =
         serde_json::from_value(w[0].clone()).expect("wire-message");
-<<<<<<< HEAD
-    // work_7017c13306-s2 verify fix (E0425, 12 Dec 2026): `init` was a stale
-    // name — deserialize the wire response result into the typed
-    // InitializeResult (proto.rs Option<Value> for agentCapabilities) and
-    // assert against the emitted shape.
-    let resp_json = &w[0];
-    // unwrap the response wrapper if present; else treat as result directly
-    let result_value = resp_json
-        .get("result")
-        .cloned()
-        .unwrap_or_else(|| resp_json.clone());
-    let init: andruide::acp::proto::InitializeResult =
-        serde_json::from_value(result_value).expect("InitializeResult");
-    assert_eq!(init.protocol_version, AGENT_PROTOCOL_VERSION);
-    let caps = init.agent_capabilities.expect("agentCapabilities present");
-    assert_eq!(caps["agentName"], AGENT_NAME);
-    assert_eq!(caps["plan"], true);
-    assert_eq!(caps["terminal"], false, "never claims terminal");
-=======
     assert!(msg.method.is_none(), "initialize response is a result, not a notification");
     let init: andruide::acp::proto::InitializeResult =
         serde_json::from_value(msg.result.expect("result present")).expect("InitializeResult");
@@ -428,5 +406,4 @@ fn session_load_is_handled_not_method_not_found() {
     assert_eq!(w[0]["id"], 11);
     assert!(w[0].get("error").is_none(), "load must not be a METHOD_NOT_FOUND error");
     assert_eq!(w[0]["result"]["loaded"], true);
->>>>>>> origin/main
 }
