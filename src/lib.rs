@@ -32,3 +32,5 @@ pub mod update;
 pub mod ui;
 pub mod util;
 pub mod valley;
+#[cfg(feature = "gui")]
+pub mod voice;

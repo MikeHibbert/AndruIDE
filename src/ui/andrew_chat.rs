@@ -119,12 +119,44 @@ impl Root {
     /// transcript polls live (every 3 s) so Andrew's work streams in; the
     /// cached transcript is dropped at completion so the fresh turn shows.
     fn andrew_chat_send(&mut self, key: String, cx: &mut Context<Root>) {
+        self.andrew_turn(key, None, cx);
+    }
+
+    /// Stops the microphone, and sends what it heard as a spoken turn
+    /// (Father, 12 Dec 2026: "we're going to need to do some stt
+    /// conversion" — his desktop dictation app cannot paste into the window,
+    /// so he talks to AndruIDE instead). Andrew transcribes the `wav_b64`
+    /// himself; anything already typed rides along as the turn's words.
+    fn andrew_mic_toggle(&mut self, key: String, cx: &mut Context<Root>) {
+        if let Some(mic) = self.andrew_mic.take() {
+            match mic.stop() {
+                Ok(wav) => {
+                    use base64::Engine as _;
+                    let b64 = base64::engine::general_purpose::STANDARD.encode(&wav);
+                    self.andrew_turn(key, Some(b64), cx);
+                }
+                Err(e) => self.notify_user(e, true, cx),
+            }
+        } else {
+            match crate::voice::Mic::start() {
+                Ok(mic) => {
+                    self.andrew_mic = Some(mic);
+                    self.notify_user("Listening — press Stop when you have finished talking.", false, cx);
+                }
+                Err(e) => self.notify_user(e, true, cx),
+            }
+        }
+        cx.notify();
+    }
+
+    /// One turn out of the composer: what was typed, what was said, or both.
+    fn andrew_turn(&mut self, key: String, voice: Option<String>, cx: &mut Context<Root>) {
         let text = self
             .andrew_text
             .as_ref()
             .map(|i| i.read(cx).text().trim().to_string())
             .unwrap_or_default();
-        if text.is_empty() {
+        if text.is_empty() && voice.is_none() {
             self.notify_user("Write the message first.", true, cx);
             return;
         }
@@ -137,10 +169,12 @@ impl Root {
         let valley_poll = valley::Valley::from_parts(self.engine.settings().valley.clone());
         let mode_owned = mode.to_string();
         let send_key = key.clone();
-        let job = self
-            .engine
-            .runtime()
-            .spawn(async move { valley.chat_mode(&send_key, &text, &mode_owned, false).await });
+        let job = self.engine.runtime().spawn(async move {
+            match voice {
+                Some(wav) => valley.chat_voice(&send_key, &text, &mode_owned, &wav).await,
+                None => valley.chat_mode(&send_key, &text, &mode_owned, false).await,
+            }
+        });
 
         // The live poller: rides beside the turn, re-reading the session
         // every 3 s and swapping the cached transcript for the fresh one
@@ -539,6 +573,22 @@ impl Root {
                     .min_w(px(0.))
                     .child(input),
             )
+            // The microphone (Father, 12 Dec 2026): pressing it records, and
+            // pressing it again stops and sends the words as sound.
+            .child({
+                let mic_key = picked.clone();
+                let recording = self.andrew_mic.as_ref().map(|m| m.seconds());
+                let label = match recording {
+                    Some(secs) => format!("Stop and send · {secs:.0}s"),
+                    None => "Speak".to_string(),
+                };
+                Button::new("mc-mic", label)
+                    .style(if recording.is_some() { ButtonStyle::Danger } else { ButtonStyle::Ghost })
+                    .tooltip("Talk to Andrew — your voice goes to him as sound, and he writes it down")
+                    .on_click(cx.listener(move |this, _ev: &ClickEvent, _win: &mut Window, cx: &mut Context<Root>| {
+                        this.andrew_mic_toggle(mic_key.clone(), cx);
+                    }))
+            })
             .child(lane)
             .child(
                 Button::new("mc-send", "Send")

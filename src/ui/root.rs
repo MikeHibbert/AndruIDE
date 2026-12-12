@@ -689,6 +689,9 @@ pub struct Root {
     /// scroll the chat"): the chat page stopped scrolling itself so the
     /// composer can stay put, so its last turn scrolls this to the bottom.
     pub(super) andrew_talk_scroll: ScrollHandle,
+    /// The microphone, while Father is talking to Andrew (src/voice.rs).
+    /// One at a time: the next press stops it and sends what it heard.
+    pub(super) andrew_mic: Option<crate::voice::Mic>,
     /// A turn is in flight on this session key: the composer shows Stop
     /// (interrupt) and the transcript polls live until it lands.
     pub(super) andrew_flight: Option<String>,
@@ -1004,6 +1007,7 @@ impl Root {
             acp_draft: None,
             andrew_graph: None,
             andrew_talk_scroll: ScrollHandle::new(),
+            andrew_mic: None,
             andrew_flight: None,
             andrew_prefill: None,
             valley_join_input: None,

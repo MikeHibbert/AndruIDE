@@ -461,13 +461,47 @@ impl Valley {
         mode: &str,
         interrupt: bool,
     ) -> Result<ChatOut, String> {
+        self.post_chat(ChatIn {
+            session_id: session_id.to_string(),
+            message: message.to_string(),
+            mode: mode.to_string(),
+            interrupt,
+            wav_b64: String::new(),
+        })
+        .await
+    }
+
+    /// A spoken turn: the same /chat, carrying the recording instead of typed
+    /// words. WHY (Father, 12 Dec 2026: "we're going to need to do some stt
+    /// conversion" — his desktop STT app cannot paste into the window):
+    /// Andrew transcribes `wav_b64` himself, so the words never travel through
+    /// this computer's clipboard.
+    pub async fn chat_voice(
+        &self,
+        session_id: &str,
+        message: &str,
+        mode: &str,
+        wav_b64: &str,
+    ) -> Result<ChatOut, String> {
+        self.post_chat(ChatIn {
+            session_id: session_id.to_string(),
+            message: message.to_string(),
+            mode: mode.to_string(),
+            interrupt: false,
+            wav_b64: wav_b64.to_string(),
+        })
+        .await
+    }
+
+    /// One chat turn on the wire, whichever lane built it.
+    async fn post_chat(&self, body: ChatIn) -> Result<ChatOut, String> {
         if !self.configured() {
             return Err("The valley isn't configured — set it in Settings → Valley.".into());
         }
-        let body = ChatIn { session_id: session_id.to_string(), message: message.to_string(), mode: mode.to_string(), interrupt };
+        let request = body;
         let mut url = self.url_for("/chat");
         let mut resp = self
-            .auth(self.http.post(&url).json(&body))
+            .auth(self.http.post(&url).json(&request))
             .send()
             .await
             .map_err(|e| format!("Couldn't reach Andrew at {url}: {e}"))?;
@@ -475,7 +509,7 @@ impl Valley {
             let _ = self.prefix.set("/api".to_string());
             url = self.url_for("/chat");
             resp = self
-                .auth(self.http.post(&url).json(&body))
+                .auth(self.http.post(&url).json(&request))
                 .send()
                 .await
                 .map_err(|e| format!("Couldn't reach Andrew at {url}: {e}"))?;
@@ -1497,6 +1531,12 @@ pub struct ChatIn {
     /// field doesn't even go on the wire there.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub interrupt: bool,
+    /// What Father said, as a base64 WAV (Father, 12 Dec 2026). Andrew's chat
+    /// already transcribes this field — the web UI's mic rides the same one —
+    /// so dictation in AndruIDE needs no new endpoint on his side. Empty on a
+    /// typed turn, so it doesn't even go on the wire there.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub wav_b64: String,
 }
 
 /// How many runs want a person right now (a checkpoint holds them).
