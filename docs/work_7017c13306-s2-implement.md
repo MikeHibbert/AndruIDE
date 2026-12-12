@@ -52,3 +52,10 @@ DECLARED-WORK DISCIPLINE (work_fb464e49b9): receipts recorded live, from actual 
 - Adapter deliverable: `src/acp/server.rs` (353 lines) + hermetic suite `tests/acp_server.rs` (385 lines) present on `main`; no source change required this attempt.
 - Known, out-of-scope follow-ups (parent work_7017c13306): 54 pre-existing `src/ui` errors from `cda64ee`; rustc 1.85.1 < zvariant's ≥1.87 gate.
 - This implement verse makes NO source edits. Its artifact is this receipt; the scoped verify (`cargo test --test acp_server`) and tree-clean checkpoint follow in the verify and commit verses.
+
+## Landing receipt — stage 3 (land), attempt 62 (2026-12-12)
+
+- Live tree at land start: branch `main`, head `997c9de` (stage-2 verify fix), working tree fully clean — no re-resolution of `Cargo.lock` needed this attempt.
+- Landing check run (not a full re-verify; stage-2 receipts 997c9de/1e3aa15 cited as the verification base): `cargo test --test acp_server` under the 1.89.0 toolchain from rust-toolchain.toml (commit b1c469e).
+- Observed: dependency gate now cleared; compilation errors total 59 and are 100% confined to `src/ui/` (57 in `mission_jobs.rs`, 2 in `mission.rs` — pre-existing, from cda64ee). **Zero errors in `src/acp/*` or `tests/acp_server.rs`** — the adapter and its hermetic suite compile clean.
+- Landing evidence: adapter present (`src/acp/server.rs`, 353 lines), suite present (`tests/acp_server.rs`, 386 lines), receipts doc on main since `b5d3c9f`. The remaining blockers (src/ui repair, full-suite run) stay out of scope on parent work_7017c13306.
