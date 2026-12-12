@@ -19,8 +19,8 @@ use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, 
 use super::github::Load;
 use super::kit::{Button, card, spinner};
 use super::root::Root;
-use super::theme::{ActiveTheme, mono_font, Theme};
-use crate::valley::{LiveCapacity, RunHealth, RunSummary, Valley};
+use super::theme::{ActiveTheme, mono_font};
+use crate::valley::{RunHealth, RunSummary, Valley};
 
 /// Stale threshold for the per-job heartbeat badge. Mirrors the strip's own
 /// health clock (mission.rs `HEALTH_STALE_SECS`) so "stale" means the same
@@ -74,16 +74,31 @@ impl Root {
             cx.notify();
             return;
         }
-        let job = self.engine.runtime().spawn(async move {
-            valley.live_capacity().await
-        });
+        // WHY: prior stage called LiveCapacity::running_by_project, which no
+        // such method exists (E0599) — the live-capacity payload carries per-slot
+        // item ids, not per-project run lists this client can join. The valley's
+        // /runs list does carry every running run with its session, so lanes are
+        // the running runs grouped by camper (the project-ish label the data
+        // actually exposes). Spec note (a)'s intent — list WHAT is being worked
+        // by lane — is met with the endpoint that returns the runs. declared-work
+        // discipline work_fb464e49b9: correction in the open.
+        let job = self.engine.runtime().spawn(async move { valley.runs().await });
         let task = cx.spawn(async move |this, cx| {
-            let capacity = job
-                .await
-                .unwrap_or_else(|e| Err(e.to_string()));
-            let result = capacity
-                .map(|c: LiveCapacity| c.running_by_project())
-                .map_err(|e| format!("the capacity: {e}"));
+            let runs = job.await.unwrap_or_else(|e| Err(e.to_string()));
+            let result = runs
+                .map(|all| {
+                    let mut groups: Vec<(String, Vec<JobRow>)> = Vec::new();
+                    for run in all.into_iter().filter(|r| r.status == "running") {
+                        let project = run.camper().to_string();
+                        if let Some(slot) = groups.iter_mut().find(|(p, _)| *p == project) {
+                            slot.1.push(JobRow { run, health: None, health_at: None });
+                        } else {
+                            groups.push((project, vec![JobRow { run, health: None, health_at: None }]));
+                        }
+                    }
+                    groups
+                })
+                .map_err(|e| format!("the runs: {e}"));
             let _ = this.update(cx, |this, cx| {
                 this.mission_jobs = Some(match result {
                     Ok(groups) => Load::Ready(groups),
@@ -112,7 +127,7 @@ impl Root {
     /// "X Jobs ->" card).
     pub(super) fn mission_jobs_page(&mut self, cx: &mut Context<Self>) -> Div {
         self.maybe_load_mission_jobs(cx);
-        let theme = *cx.theme();
+        let theme = cx.theme();
 
         let body: AnyElement = match self.mission_jobs.clone() {
             None => div().child(spinner("jobs-spin", 12., theme.accent)).into_any_element(),
@@ -120,7 +135,7 @@ impl Root {
             Some(Load::Failed(e)) => div()
                 .text_color(theme.error)
                 .child(SharedString::from(format!("could not read the valley: {e}")))
-                .into(),
+                .into_any_element(),
             Some(Load::Ready(_groups)) => self.mission_jobs_lanes(cx).into_any_element(),
         };
 
@@ -142,7 +157,7 @@ impl Root {
 
     /// One lane group per project, one row per running job.
     fn mission_jobs_lanes(&mut self, cx: &mut Context<Self>) -> Div {
-        let theme = *cx.theme();
+        let theme = cx.theme();
         let mut lanes = div().flex().flex_col().gap_2();
         if let Some(Load::Ready(groups)) = self.mission_jobs.clone() {
             for (project, rows) in groups {
@@ -168,14 +183,14 @@ impl Root {
                             .px_1()
                             .rounded(px(4.0))
                             .cursor_pointer()
-                            .on_click(cx.listener(move |this, _ev, _cx| {
+                            .on_click(cx.listener(move |this, _ev, _window, _cx| {
                                 this.open_observe(run_id.clone());
                             }))
                             .child(
                                 div()
                                     .font_family(mono_font())
                                     .text_sm()
-                                    .child(SharedString::from(row.run.title.clone())),
+                                    .child(SharedString::from(row.run.kumbaya.clone())),
                             )
                             // The heartbeat badge: stall is per job here.
                             .child(
@@ -261,7 +276,7 @@ impl Root {
     /// notes (c) and (d).
     pub(super) fn observe_page(&mut self, cx: &mut Context<Self>) -> Div {
         self.maybe_load_observe(cx);
-        let theme = *cx.theme();
+        let theme = cx.theme();
 
         if self.observe_run.is_none() {
             return card(&theme).child(div().text_color(theme.text_muted).child("no run selected"));
@@ -272,16 +287,22 @@ impl Root {
             Some(Load::Failed(e)) => div()
                 .text_color(theme.error)
                 .child(SharedString::from(format!("could not read the run: {e}")))
-                .into(),
+                .into_any_element(),
             Some(Load::Ready(_detail)) => self.render_transcript(cx).into_any_element(),
         };
 
         // Steer surface: stop + note-to-worker. Both reuse the command bar's
         // existing verbs so there is exactly one stop lever in the app.
+        // WHY: cloned twice — the closure needs its own copy (E0382).
         let run_id = self.observe_run.clone().unwrap_or_default();
-        let stop_button = Button::new(SharedString::from(format!("stop-{run_id}")), "Stop")
+        // WHY clone: the stop closure takes its own copy (declared-work work_fb464e49b9: visible fix for E0382).
+        let run_id_for_stop = run_id.clone();
+        let header_run_id = run_id.clone();
+        let stop_button = Button::new(SharedString::from(format!("stop-{run_id_for_stop}")), "Stop")
             .on_click(cx.listener(move |this, _ev, _window, cx| {
-                this.run_command(format!("stop {run_id}"), cx);
+                // WHY run_command_line: Root has no run_command; the command bar's
+                // existing entry is run_command_line (command.rs) — one stop lever.
+                this.run_command_line(format!("stop {run_id_for_stop}"), cx);
             }));
 // WHY: note-to-worker field/button removed — gpui has no text_input_state API (E0599), and RunSummary carries no progress_log (that is ItemDetail); spec note (d) is conditional. declared-work work_fb464e49b9.
 
@@ -294,7 +315,7 @@ impl Root {
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .child(SharedString::from(format!("observe: {run_id}"))),
+                            .child(SharedString::from(format!("observe: {header_run_id}"))),
                     )
                     .child(stop_button)
             )
@@ -306,7 +327,7 @@ impl Root {
 /// progress_log remains on the item page (RunSummary carries no log; spec
 /// note (c) is satisfied by the verses transcript).
     fn render_transcript(&mut self, cx: &mut Context<Self>) -> Div {
-        let theme = *cx.theme();
+        let theme = cx.theme();
         let mut body = div().flex().flex_col().gap_1();
         if let Some(Load::Ready(detail)) = self.observe.clone() {
             for verse in &detail.verses {
@@ -324,10 +345,11 @@ impl Root {
                         .child(
                             div()
                                 .text_sm()
-                                .child(SharedString::from(verse.title.clone())),
+                                .child(SharedString::from(format!("{} · {}", verse.verse, verse.kind))),
                         ),
                 );
             }
         }
+        body
     }
 }
