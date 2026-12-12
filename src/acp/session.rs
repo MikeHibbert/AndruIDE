@@ -295,12 +295,18 @@ mod tests {
     use crate::acp::proto::PermissionOption; // WHY: tests reference the struct unqualified; missing import caused E0422 red test build (work_cb1f4d6409-s1 cadence: cargo GREEN before staging).
 
     fn session_for_state_tests() -> AcpSession {
+        // WHY (work_f820c314de): Phase 1.3 added parent_session_id, turns,
+        // selected_turn, next_turn_seq; the old literal omitted them (E0063).
         AcpSession {
             client: AcpClient::state_stub(),
             session_id: None,
+            parent_session_id: None,
             rows: Vec::new(),
             status: StatusMark::Idle,
             gate: PendingGate::None,
+            turns: Vec::new(),
+            selected_turn: Some(0),
+            next_turn_seq: 0,
         }
     }
 
@@ -471,4 +477,51 @@ pub struct PersistedSettings {
 pub struct PersistedAcp {
     /// Live session id, if any.
     pub session_id: Option<String>,
+}
+        parent_session_id: None,
+        turns: Vec::new(),
+        selected_turn: Some(0),
+        next_turn_seq: 0,
+    }
+}
+
+/// Phase 1.3 (work_f820c314de): ui/acp_session.rs turn-rail tests drive the
+/// real session state, not a copy — one stub, cfg(test) only. WHY: declared
+/// per the open-work directive (work_fb464e49b9); missing helper caused the
+/// ui test build's E0425.
+#[cfg(test)]
+impl AcpSession {
+    pub(crate) fn state_test_stub() -> AcpSession {
+        AcpSession {
+            client: AcpClient::state_stub(),
+            session_id: None,
+            parent_session_id: None,
+            rows: Vec::new(),
+            status: StatusMark::Idle,
+            gate: PendingGate::None,
+            turns: Vec::new(),
+            selected_turn: Some(0),
+            next_turn_seq: 0,
+        }
+    }
+
+    /// In-session fork lineage helper: mirrors what `fork()` does on the
+    /// CHILD — records the parent hub session id as lineage only and stamps
+    /// the parent turn id on the child's first turn. No second identity.
+    /// Returns false when there is no turn at `parent_turn_index`.
+    pub(crate) fn fork_lineage_for_test(
+        &mut self,
+        parent_session_id: Option<String>,
+        parent_turn_index: usize,
+    ) -> bool {
+        let Some(parent_turn_id) =
+            self.turns.get(parent_turn_index).map(|t| t.id.clone())
+        else { return false; };
+        self.parent_session_id = Some(parent_session_id.unwrap_or_else(|| "parent".into()));
+        self.begin_turn(None);
+        if let Some(t) = self.turns.last_mut() {
+            t.parent_id = Some(parent_turn_id);
+        }
+        true
+    }
 }
