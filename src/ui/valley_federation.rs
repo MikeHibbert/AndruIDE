@@ -9,6 +9,10 @@
 
 use crate::config::ValleyDevice;
 use crate::valley::{FederationEntry, federation_list, parse_join};
+use gpui::{AnyElement, Context, Div, FontWeight, Hsla, SharedString, div, prelude::*, px};
+use super::kit::{Button, card, section_title};
+use super::root::Root;
+use super::theme::Theme;
 
 impl Root {
     /// The roster the Valley page shows: every configured device, with the

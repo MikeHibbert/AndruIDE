@@ -51,11 +51,28 @@ pub struct WorkItem {
     /// reap_expired_leases verdict from these; it invents none.
     #[serde(default)]
     pub claim_heartbeat_at: Option<String>,
+
+    /// Board progress trail (last N audit lines) — WHY work_d3c1938dbc: the
+    /// observe/steer transcript and the failed-entries receipt read the
+    /// board's own tail, they invent none.
+    #[serde(default)]
+    pub progress_log: Vec<String>,
+
+    /// Lease expiry for the live claim (restored, work_3c2367592d stage
+    /// repair: the valley UI's stale_hint reads it; the accidental drop
+    /// broke src/valley.rs:98).
     #[serde(default)]
     pub claim_lease_expires_at: Option<String>,
 }
 
 impl WorkItem {
+
+    /// Tail of the progress trail, oldest last (the board's own verse order).
+    pub fn progress_log_tail(&self, n: usize) -> impl Iterator<Item = &String> {
+        self.progress_log.iter().rev().take(n).collect::<Vec<_>>().into_iter()
+    }
+
+
     /// The claim run when the item carries a real one (an empty string
     /// reads as none). Kept for the v2 running-since/claim views.
     #[allow(dead_code)]
