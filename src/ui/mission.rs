@@ -13,11 +13,11 @@
 
 use std::time::Instant;
 
-use gpui::{AnyElement, Context, Div, FontWeight, Hsla, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, Window, Context, Div, FontWeight, Hsla, SharedString, div, prelude::*, px};
 
 use super::github::Load;
 use super::kit::{Button, card, spinner};
-use super::root::Root;
+use super::root::{Root, Route};
 use super::theme::{mono_font, Theme};
 use crate::valley::{LiveCapacity, RunHealth, Valley, WorkStats};
 
@@ -183,7 +183,16 @@ impl Root {
             .gap(px(8.))
             .child(board)
             .child(burn)
-            .child(health)
+            .child(
+                div()
+                    .id("mission-active-run-card")
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme.element_hover))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.navigate(Route::MissionJobs, window, cx)
+                    }))
+                    .child(health),
+            )
             .child(
                 div().flex_none().flex().items_center().child(
                     Button::icon_only("mission-refresh", "refresh-cw")
