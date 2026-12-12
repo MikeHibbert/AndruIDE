@@ -1153,6 +1153,7 @@ mod tests {
             priority: 2,
             project: "andrew".into(),
             created_at: String::new(),
+            progress_log: Vec::new(),
             started_at: None,
             claim_run_id: claim.map(str::to_string),
             claim_owner_valley: String::new(),
