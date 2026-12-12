@@ -371,14 +371,23 @@ fn backend_run_is_exercised_and_args_pass_through() {
 fn initialize_result_roundtrips_typed_proto_shape() {
     let sink = FakeSink::new();
     let mut s = server(sink.clone());
-    s.handle(&andruide::acp::proto::Message::request(1, methods::INITIALIZE, json!({ "protocolVersion": "1" })));
+    s.handle(&andruide::acp::proto::Message::request(1, methods::INITIALIZE, json!({ "protocolVersion": "1", "capabilities": { "plan": {} } })));
     let w = sink.wire();
     let msg: andruide::acp::proto::Message =
         serde_json::from_value(w[0].clone()).expect("wire-message");
+    // work_7017c13306-s2 verify fix (E0425, 12 Dec 2026): `init` was a stale
+    // name — deserialize the wire response result into the typed
+    // InitializeResult (proto.rs Option<Value> for agentCapabilities) and
+    // assert against the emitted shape.
+    let resp_json = &w[0];
+    // unwrap the response wrapper if present; else treat as result directly
+    let result_value = resp_json
+        .get("result")
+        .cloned()
+        .unwrap_or_else(|| resp_json.clone());
+    let init: andruide::acp::proto::InitializeResult =
+        serde_json::from_value(result_value).expect("InitializeResult");
     assert_eq!(init.protocol_version, AGENT_PROTOCOL_VERSION);
-    // work_7017c13306-s2 verify fix (E0609 x3, 12 Dec 2026): `agentCapabilities`
-    // is a raw JSON Value in the proto (proto.rs Option<Value>), not a typed
-    // struct with plan/terminal fields — assert against the emitted shape.
     let caps = init.agent_capabilities.expect("agentCapabilities present");
     assert_eq!(caps["agentName"], AGENT_NAME);
     assert_eq!(caps["plan"], true);
