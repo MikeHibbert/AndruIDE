@@ -1121,6 +1121,226 @@ impl Valley {
             .await
             .map_err(|e| format!("The save answer isn't the shape we expect: {e}"))
     }
+
+    // --- The controls and the money line (docs/andruide-status.md items 3 and
+    // 4; Father, 12 Dec 2026: "I need to be able to manage andrew full with
+    // andruide"). WHY these are reads and writes of Andrew's own levers: each
+    // one already exists as GET+PUT and applies at runtime with no restart
+    // (Levers work_aef6efeb9d), so the app keeps no copy of a lever. It reads
+    // the live value, writes, and reads the readback back.
+
+    /// One request with an optional JSON body, with the same nginx-prefix
+    /// self-heal every write above does.
+    async fn json_call(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<serde_json::Value>,
+    ) -> Result<reqwest::Response, String> {
+        let build = |url: &str| {
+            let mut req = self.auth(self.http.request(method.clone(), url));
+            if let Some(body) = &body {
+                req = req.json(body);
+            }
+            req
+        };
+        let mut url = self.url_for(path);
+        let mut resp = build(&url)
+            .send()
+            .await
+            .map_err(|e| format!("Couldn't reach the valley at {url}: {e}"))?;
+        if self.can_learn() && Self::looks_like_html(&resp) {
+            let _ = self.prefix.set("/api".to_string());
+            url = self.url_for(path);
+            resp = build(&url)
+                .send()
+                .await
+                .map_err(|e| format!("Couldn't reach the valley at {url}: {e}"))?;
+        }
+        resp.error_for_status()
+            .map_err(|e| format!("The valley answered {e}"))
+    }
+
+    /// The global work-queue ceiling (`GET /work/pool`).
+    pub async fn pool(&self) -> Result<PoolState, String> {
+        if !self.configured() {
+            return Err("The valley isn't configured - set it in Settings > Valley.".into());
+        }
+        let resp = self.get("/work/pool").await.map_err(|e| format!("The pool: {e}"))?;
+        resp.json::<PoolState>()
+            .await
+            .map_err(|e| format!("The pool isn't the shape we expect: {e}"))
+    }
+
+    /// Sets the pool ceiling (`PUT /work/pool`), then reads it back. Andrew
+    /// takes 1 to 64; the page checks that first so its message is its own.
+    pub async fn set_pool(&self, pool_size: i64) -> Result<PoolState, String> {
+        if !self.configured() {
+            return Err("The valley isn't configured - set it in Settings > Valley.".into());
+        }
+        let body = serde_json::json!({ "pool_size": pool_size, "by": "andruide" });
+        self.json_call(reqwest::Method::PUT, "/work/pool", Some(body))
+            .await
+            .map_err(|e| format!("The pool save failed: {e}"))?;
+        self.pool().await
+    }
+
+    /// The scheduler dispatch ceiling (`GET /work/queue-ceiling`).
+    pub async fn queue_ceiling(&self) -> Result<QueueCeiling, String> {
+        if !self.configured() {
+            return Err("The valley isn't configured - set it in Settings > Valley.".into());
+        }
+        let resp = self
+            .get("/work/queue-ceiling")
+            .await
+            .map_err(|e| format!("The dispatch ceiling: {e}"))?;
+        resp.json::<QueueCeiling>()
+            .await
+            .map_err(|e| format!("The dispatch ceiling isn't the shape we expect: {e}"))
+    }
+
+    /// Sets the dispatch ceiling (`PUT /work/queue-ceiling`), then reads it back.
+    pub async fn set_queue_ceiling(&self, ceiling: i64) -> Result<QueueCeiling, String> {
+        if !self.configured() {
+            return Err("The valley isn't configured - set it in Settings > Valley.".into());
+        }
+        let body = serde_json::json!({ "ceiling": ceiling, "by": "andruide" });
+        self.json_call(reqwest::Method::PUT, "/work/queue-ceiling", Some(body))
+            .await
+            .map_err(|e| format!("The dispatch ceiling save failed: {e}"))?;
+        self.queue_ceiling().await
+    }
+
+    /// The daily spend ceiling and the currency it is kept in
+    /// (`GET /work/daily-ceiling`).
+    pub async fn daily_ceiling(&self) -> Result<DailyCeiling, String> {
+        if !self.configured() {
+            return Err("The valley isn't configured - set it in Settings > Valley.".into());
+        }
+        let resp = self
+            .get("/work/daily-ceiling")
+            .await
+            .map_err(|e| format!("The daily ceiling: {e}"))?;
+        resp.json::<DailyCeiling>()
+            .await
+            .map_err(|e| format!("The daily ceiling isn't the shape we expect: {e}"))
+    }
+
+    /// Sets the daily spend ceiling (`PUT /work/daily-ceiling`), then reads it
+    /// back. 0 turns the gate off, which is Andrew's own rule, not this app's.
+    pub async fn set_daily_ceiling(&self, ceiling: f64) -> Result<DailyCeiling, String> {
+        if !self.configured() {
+            return Err("The valley isn't configured - set it in Settings > Valley.".into());
+        }
+        let body = serde_json::json!({ "ceiling": ceiling, "by": "andruide" });
+        self.json_call(reqwest::Method::PUT, "/work/daily-ceiling", Some(body))
+            .await
+            .map_err(|e| format!("The daily ceiling save failed: {e}"))?;
+        self.daily_ceiling().await
+    }
+
+    /// Today's money in one small read (`GET /cost/current`, merged as
+    /// `andrew/cost_current.py`): today's total, the ceiling and what is left,
+    /// and each run's dollars. Never a ledger scan, so it is safe on a poll.
+    pub async fn cost_current(&self) -> Result<CostCurrent, String> {
+        if !self.configured() {
+            return Err("The valley isn't configured - set it in Settings > Valley.".into());
+        }
+        let resp = self
+            .get("/cost/current")
+            .await
+            .map_err(|e| format!("The cost read: {e}"))?;
+        resp.json::<CostCurrent>()
+            .await
+            .map_err(|e| format!("The cost read isn't the shape we expect: {e}"))
+    }
+}
+
+// --- The controls page's shapes (GET/PUT /work/pool, /work/queue-ceiling,
+// /work/daily-ceiling) and the money line's (GET /cost/current). Every field
+// is defaulted, so an Andrew older or newer than this app still parses and a
+// block he could not read shows as absent rather than failing the page.
+
+/// `GET /work/pool`: the global work-queue ceiling and where it came from
+/// (`override` after a save, else the configured or default source).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct PoolState {
+    #[serde(default)]
+    pub pool_size: i64,
+    #[serde(default)]
+    pub source: String,
+}
+
+/// `GET /work/queue-ceiling`: the scheduler's dispatch ceiling.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct QueueCeiling {
+    #[serde(default)]
+    pub work_queue_ceiling: i64,
+}
+
+/// `GET /work/daily-ceiling`: the daily spend gate and its currency.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct DailyCeiling {
+    #[serde(default)]
+    pub ceiling: f64,
+    #[serde(default)]
+    pub currency: String,
+    #[serde(default)]
+    pub usd_to_gbp_rate: f64,
+}
+
+/// `GET /cost/current`: today's money, the ceiling, and each run's dollars.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct CostCurrent {
+    #[serde(default)]
+    pub day: Option<String>,
+    #[serde(default)]
+    pub ceiling: f64,
+    #[serde(default)]
+    pub currency: String,
+    #[serde(default)]
+    pub over_ceiling: bool,
+    #[serde(default)]
+    pub remaining: Option<f64>,
+    #[serde(default)]
+    pub today: CostToday,
+}
+
+/// Today's block inside `GET /cost/current`.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct CostToday {
+    /// What the day was charged, in USD.
+    #[serde(default)]
+    pub cost_usd: f64,
+    /// The same money in the currency the ceiling is kept in.
+    #[serde(default)]
+    pub cost_display: f64,
+    /// Where the figure came from (`provider_usage_api`, `rate_table`, ...).
+    #[serde(default)]
+    pub cost_basis: String,
+    #[serde(default)]
+    pub calls: i64,
+    #[serde(default)]
+    pub total_tokens: i64,
+    /// Calls Andrew could not price. Counted, never shown as $0.00.
+    #[serde(default)]
+    pub unpriced_calls: i64,
+}
+
+impl CostCurrent {
+    /// The line the controls page shows: today against the ceiling, in words.
+    /// An off ceiling says so instead of a fake headroom.
+    pub fn line(&self) -> String {
+        let currency = if self.currency.is_empty() { "USD".to_string() } else { self.currency.clone() };
+        let today = if self.today.cost_display > 0.0 { self.today.cost_display } else { self.today.cost_usd };
+        if self.ceiling <= 0.0 {
+            return format!("${today:.2} today, no ceiling set");
+        }
+        match self.remaining {
+            Some(left) => format!("${today:.2} of ${:.2} {currency} today · ${left:.2} left", self.ceiling),
+            None => format!("${today:.2} of ${:.2} {currency} today", self.ceiling),
+        }
+    }
 }
 
 /// Andrew's one-place settings, as `GET /api/settings` reports it. Every

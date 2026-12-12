@@ -2,6 +2,7 @@
 
 mod about;
 mod agent_list;
+mod andrew_controls;
 mod box_dialog;
 mod boxes;
 mod campfires;

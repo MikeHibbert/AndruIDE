@@ -304,6 +304,10 @@ pub enum Route {
     MissionJobs,
     /// One running job, observed and steered (Phase 2.2): the run id.
     Observe(String),
+    /// Andrew's controls (docs/andruide-status.md item 3, Father 12 Dec 2026):
+    /// his pool, dispatch and spend ceilings, the core restart and today's
+    /// money, in one page. WHY: managing him should not need another window.
+    Controls,
     /// Steer his beliefs, not just his queue (Father, 21 Nov 2026): point at a
     /// failure, say how it should have gone, and let Andrew introspect why he
     /// didn't match before he offers a belief to change.
@@ -547,6 +551,18 @@ pub struct Root {
     pub(super) observe_at: Option<Instant>,
     pub(super) observe_answer: HashMap<String, Entity<TextInput>>,
     pub(super) observe_armed: Option<(String, Instant)>,
+    /// Andrew's controls page (docs/andruide-status.md item 3, Father 12 Dec
+    /// 2026): the three levers read from the valley, the machine the restart
+    /// goes to, the boxes the page types into, the armed restart, and the
+    /// page's last note.
+    pub(super) controls: Option<super::github::Load<super::andrew_controls::Controls>>,
+    pub(super) controls_at: Option<Instant>,
+    pub(super) controls_pool_input: Option<Entity<TextInput>>,
+    pub(super) controls_queue_input: Option<Entity<TextInput>>,
+    pub(super) controls_daily_input: Option<Entity<TextInput>>,
+    pub(super) controls_machine: Option<String>,
+    pub(super) controls_armed: Option<(String, Instant)>,
+    pub(super) controls_note: Option<(String, bool, Instant)>,
     /// The Valley page's command bar (Father, 20 Nov 2026 - step 4): the typed
     /// line, what it last said, and which write waits on a second word.
     pub(super) command_input: Entity<TextInput>,
@@ -911,6 +927,14 @@ impl Root {
             observe_at: None,
             observe_answer: HashMap::new(),
             observe_armed: None,
+            controls: None,
+            controls_at: None,
+            controls_pool_input: None,
+            controls_queue_input: None,
+            controls_daily_input: None,
+            controls_machine: None,
+            controls_armed: None,
+            controls_note: None,
             valleys: Vec::new(),
             valleys_scanning: false,
             rescue_reports: None,
@@ -1306,6 +1330,7 @@ impl Root {
             "triage" => self.navigate(Route::Triage, window, cx),
             // "mission-jobs", or "observe:<run-id>" for one run.
             "mission-jobs" => self.navigate(Route::MissionJobs, window, cx),
+            "controls" => self.navigate(Route::Controls, window, cx),
             "observe" => {
                 self.open_observe(arg.to_string(), cx);
                 self.navigate(Route::Observe(arg.to_string()), window, cx);
@@ -2933,6 +2958,9 @@ impl Root {
                     .child(self.nav_item("nav-triage", "inbox", super::triage::TILE, "Triage", self.triage_badge(), Route::Triage, "triage", cx))
                     // The Teach lane: beliefs, not the queue (Father 21 Nov 2026).
                     .child(self.nav_item("nav-teach", "book-open", super::teach::TILE, "Teach", None, Route::Teach, "teach", cx))
+                    // Andrew's controls: the levers, the restart and the money
+                    // (docs/andruide-status.md item 3, Father 12 Dec 2026).
+                    .child(self.nav_item("nav-controls", "gauge", super::andrew_controls::TILE, "Controls", None, Route::Controls, "controls", cx))
                     .child(self.nav_item("nav-scene", "layers", super::valley_scene::TILE, "Valley", None, Route::ValleyScene, "valley-scene", cx))
                     .child(self.nav_item("nav-campfires", "eye", super::campfires::TILE, "Campfires", self.campfires_badge(), Route::Campfires, "campfires", cx))
                     .child(self.nav_item("nav-run", "zap", kit::tiles::RUN, "Run", None, Route::Run, "run", cx))
@@ -4155,6 +4183,7 @@ impl Root {
             Route::Valley => self.render_valley(cx),
             Route::MissionJobs => self.render_mission_jobs(cx),
             Route::Observe(id) => self.render_observe(cx, &id),
+            Route::Controls => self.render_controls(cx),
             Route::Triage => self.render_triage(cx),
             Route::Teach => self.render_teach(cx),
             Route::ValleyScene => self.render_valley_scene(cx),
@@ -4426,6 +4455,7 @@ fn route_title(s: &Snapshot, route: &Route) -> (Option<&'static str>, String) {
         Route::Valley => (None, "Work Board".into()),
         Route::MissionJobs => (Some("Work Board"), "Active jobs".into()),
         Route::Observe(id) => (Some("Work Board"), format!("Run {id}")),
+        Route::Controls => (Some("Work Board"), "Controls".into()),
         Route::Triage => (None, "Triage".into()),
         Route::Teach => (None, "Teach".into()),
         Route::ValleyScene => (None, "Valley".into()),
