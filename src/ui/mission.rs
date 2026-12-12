@@ -640,20 +640,13 @@ mod tests {
 // 2026): the strip shows "X Jobs ->" — the count of what is being worked —
 // and clicks through to mission_jobs.rs, where the fleet is listed by project
 // and "Stalled" is demoted to a per-job heartbeat badge inside that page.
+//
+// The old re-import of `mission_jobs::{observe_page, mission_jobs_page}` is
+// gone: root.rs's `Route::MissionJobs` / `Route::Observe` dispatch consumes
+// those page methods directly (stage-1 commit aa91629), so re-exporting them
+// here resolved to nothing and produced E0432. `JOBS_STALE_SECS` never existed
+// in mission_jobs.rs (its real clocks are HEALTH_STALE_SECS / STALE_SECS /
+// OBSERVE_STALE_SECS), so `JOBS_CLOCK` was deleted rather than patched. The
+// headline count itself is derived from `LiveCapacity::busy_slots()` in
+// run_card's caller — one map, card and gauge agree (7 Dec incident).
 
-use super::mission_jobs::{observe_page, mission_jobs_page};
-
-/// The card headline and click-through target. `n` is derived from the SAME
-/// map the slots gauge must read — `/work/live-capacity`'s running lists — so
-/// "X running" and the gauge can no longer disagree (7 Dec inconsistency).
-pub(super) fn jobs_headline(capacity: &LiveCapacity) -> String {
-    format!("{} Jobs ->", capacity.running_count())
-}
-
-/// The two pages this item adds, parked here so `mod mission_jobs` wiring in
-/// root.rs only needs one symbol path.
-// Keep the unused-for-now helpers referenced so cargo doesn't warn while
-// stage 2's verify pass runs; both are consumed by the detail page's future
-// health re-read on its per-run clock (mirroring HEALTH_STALE_SECS).
-#[allow(dead_code)]
-pub(crate) const JOBS_CLOCK: u64 = JOBS_STALE_SECS;

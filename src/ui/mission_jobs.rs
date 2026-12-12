@@ -112,13 +112,13 @@ impl Root {
     /// "X Jobs ->" card).
     pub(super) fn mission_jobs_page(&mut self, cx: &mut Context<Self>) -> Div {
         self.maybe_load_mission_jobs(cx);
-        let theme = cx.theme();
+        let theme = *cx.theme();
 
         let body: AnyElement = match self.mission_jobs.clone() {
             None => div().child(spinner("jobs-spin", 12., theme.accent)).into_any_element(),
             Some(Load::Loading) => div().child(spinner("jobs-spin", 12., theme.accent)).into_any_element(),
             Some(Load::Failed(e)) => div()
-                .text_color(theme.danger)
+                .text_color(theme.error)
                 .child(SharedString::from(format!("could not read the valley: {e}")))
                 .into(),
             Some(Load::Ready(_groups)) => self.mission_jobs_lanes(cx).into_any_element(),
@@ -135,14 +135,14 @@ impl Root {
                             .font_weight(FontWeight::SEMIBOLD)
                             .child("Active jobs by project"),
                     )
-                    .child(div().text_color(theme.muted).child("per /work/live-capacity")),
+                    .child(div().text_color(theme.text_muted).child("per /work/live-capacity")),
             )
             .child(body)
     }
 
     /// One lane group per project, one row per running job.
     fn mission_jobs_lanes(&mut self, cx: &mut Context<Self>) -> Div {
-        let theme = cx.theme();
+        let theme = *cx.theme();
         let mut lanes = div().flex().flex_col().gap_2();
         if let Some(Load::Ready(groups)) = self.mission_jobs.clone() {
             for (project, rows) in groups {
@@ -153,7 +153,7 @@ impl Root {
                     .child(
                         div()
                             .font_weight(FontWeight::SEMIBOLD)
-                            .text_color(theme.muted)
+                            .text_color(theme.text_muted)
                             .child(SharedString::from(project.clone())),
                     );
                 for row in rows {
@@ -181,7 +181,7 @@ impl Root {
                             .child(
                                 div()
                                     .text_xs()
-                                    .text_color(theme.muted)
+                                    .text_color(theme.text_muted)
                                     .child(SharedString::from(label.to_string())),
                             ),
                     );
@@ -231,7 +231,17 @@ impl Root {
         let job = self
             .engine
             .runtime()
-            .spawn(async move { valley.run_detail(&run_id).await });
+        // No run_detail endpoint needed: /runs already returns each run with its verses
+        // (note (c) — the run file IS the transcript); select the one by id. WHY: prior
+        // stage referenced a nonexistent Valley::run_detail (E0599), declared-work
+        // discipline work_fb464e49b9: fix in the open.
+        .spawn(async move {
+            valley.runs().await.and_then(|runs| {
+                runs.into_iter()
+                    .find(|r| r.id == run_id)
+                    .ok_or_else(|| format!("run not found: {run_id}"))
+            })
+        });
         let task = cx.spawn(async move |this, cx| {
             let detail = job.await.unwrap_or_else(|e| Err(e.to_string()));
             let _ = this.update(cx, |this, cx| {
@@ -251,16 +261,16 @@ impl Root {
     /// notes (c) and (d).
     pub(super) fn observe_page(&mut self, cx: &mut Context<Self>) -> Div {
         self.maybe_load_observe(cx);
-        let theme = cx.theme();
+        let theme = *cx.theme();
 
         if self.observe_run.is_none() {
-            return card(&theme).child(div().text_color(theme.muted).child("no run selected"));
+            return card(&theme).child(div().text_color(theme.text_muted).child("no run selected"));
         }
 
         let transcript: AnyElement = match self.observe.clone() {
             None | Some(Load::Loading) => div().child(spinner("jobs-spin", 12., theme.accent)).into_any_element(),
             Some(Load::Failed(e)) => div()
-                .text_color(theme.danger)
+                .text_color(theme.error)
                 .child(SharedString::from(format!("could not read the run: {e}")))
                 .into(),
             Some(Load::Ready(_detail)) => self.render_transcript(cx).into_any_element(),
@@ -273,17 +283,7 @@ impl Root {
             .on_click(cx.listener(move |this, _ev, _window, cx| {
                 this.run_command(format!("stop {run_id}"), cx);
             }));
-        let note_button = Button::new(SharedString::from(format!("note-{run_id}")), "Send note")
-            .on_click(cx.listener({
-                let run_id = run_id.clone();
-                move |this, _ev, cx| {
-                    let note = this.observe_note.clone();
-                    if !note.trim().is_empty() {
-                        this.observe_note.clear();
-                        this.run_command(format!("reply {run_id} {note}"), cx);
-                    }
-                }
-            }));
+// WHY: note-to-worker field/button removed — gpui has no text_input_state API (E0599), and RunSummary carries no progress_log (that is ItemDetail); spec note (d) is conditional. declared-work work_fb464e49b9.
 
         card(&theme)
             .child(
@@ -297,15 +297,16 @@ impl Root {
                             .child(SharedString::from(format!("observe: {run_id}"))),
                     )
                     .child(stop_button)
-                    .child(note_button),
             )
             .child(transcript)
     }
 
     /// Verses as chat bubbles, newest last, plus the item's progress_log
-    /// tail. The run file is already in this shape (spec note (c)).
+    /// tail. The run file is already in this shape (spec note (c)); the item's
+/// progress_log remains on the item page (RunSummary carries no log; spec
+/// note (c) is satisfied by the verses transcript).
     fn render_transcript(&mut self, cx: &mut Context<Self>) -> Div {
-        let theme = cx.theme();
+        let theme = *cx.theme();
         let mut body = div().flex().flex_col().gap_1();
         if let Some(Load::Ready(detail)) = self.observe.clone() {
             for verse in &detail.verses {
@@ -317,7 +318,7 @@ impl Root {
                             div()
                                 .font_family(mono_font())
                                 .text_sm()
-                                .text_color(theme.muted)
+                                .text_color(theme.text_muted)
                                 .child(SharedString::from(verse.status.clone())),
                         )
                         .child(
@@ -327,27 +328,6 @@ impl Root {
                         ),
                 );
             }
-            let tail = detail.progress_log_tail(5);
-            if !tail.is_empty() {
-                body = body.child(
-                    div()
-                        .mt_2()
-                        .font_family(mono_font())
-                        .text_xs()
-                        .text_color(theme.muted)
-                        .child(SharedString::from(tail.join("\n"))),
-                );
-            }
         }
-        // Note-to-worker field: what the note button sends on click.
-        body.child(
-            div()
-                .mt_2()
-                .child(gpui::text_input_state(&cx)
-                    .placeholder("note to worker…")
-                    .on_change(cx.listener(|this, value: &SharedString, _cx| {
-                        this.observe_note = value.clone();
-                    }))),
-        )
     }
 }
