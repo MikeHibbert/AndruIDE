@@ -10,7 +10,7 @@ use gpui::{AnyElement, ClickEvent, Context, FontWeight, SharedString, Window, di
 use super::github::Load;
 use super::input::TextInput;
 use super::kit::{self, Button, ButtonStyle, card, section_title, spinner};
-use super::overview::page;
+use super::overview::page_fixed;
 use super::root::Root;
 use super::theme::{ActiveTheme, Theme, mono_font};
 use crate::valley;
@@ -89,6 +89,8 @@ impl Root {
                         Err(e) => Load::Failed(e.to_string()),
                     },
                 );
+                // The freshest words are at the end: land there.
+                this.andrew_talk_scroll.scroll_to_bottom();
                 cx.notify();
             });
         });
@@ -156,6 +158,8 @@ impl Root {
             if let Ok(read) = valley_poll.read_session(&poll_key).await {
                 let _ = this.update(cx, |this, cx| {
                     this.andrew_talks.insert(poll_key.clone(), Load::Ready(read));
+                    // Andrew's work streams in at the end: follow it down.
+                    this.andrew_talk_scroll.scroll_to_bottom();
                     cx.notify();
                 });
             }
@@ -554,8 +558,17 @@ impl Root {
                 )
             });
 
+        // WHY the conversation has a box of its own (Father, 12 Dec 2026:
+        // "it doesnt scroll the chat or the session list"): the page used to
+        // be one whole-page scroll box with a flex_1 body, so the body was
+        // given exactly the window's height. The conversation was taller than
+        // its box, no overflow was reported, the page had nothing to scroll,
+        // and the words ran past the window edge with the composer below it,
+        // out of reach. Now the conversation scrolls inside its own box and
+        // the composer stays put at the bottom, where you can reach it.
         let body = div()
             .flex()
+            .items_start()
             .gap(px(12.))
             .px(px(6.))
             .flex_1()
@@ -563,11 +576,20 @@ impl Root {
             .child(
                 div()
                     .flex_1()
+                    .min_h(px(0.))
                     .min_w(px(0.))
                     .flex()
                     .flex_col()
                     .gap(px(10.))
-                    .child(transcript)
+                    .child(
+                        div()
+                            .id("mc-talk")
+                            .flex_1()
+                            .min_h(px(0.))
+                            .overflow_y_scroll()
+                            .track_scroll(&self.andrew_talk_scroll)
+                            .child(transcript),
+                    )
                     // The task graph rides above the composer: it belongs
                     // to the turn that produced it (Father, 17 Nov 2026:
                     // "1st class control panel and chat agent").
@@ -576,7 +598,7 @@ impl Root {
             )
             .child(list);
 
-        page("andrew-chat-page", &self.page_scroll)
+        page_fixed("andrew-chat-page")
             .child(header)
             .child(body)
             .into_any_element()
@@ -688,16 +710,29 @@ impl Root {
                 }
             }
         }
+        // WHY the scroll sits on the rows and not on the card (Father,
+        // 12 Dec 2026: "it doesnt scroll ... the session list"): a card that
+        // is itself the scroll box had no height to clamp against, so its
+        // rows ran on past the card and nothing scrolled. The rows get their
+        // own ceiling and scroll, as the agent list does, and the title stays
+        // put.
         card(&theme)
             .id("mc-sess-list")
             .flex_none()
             .w(px(320.))
             .p(px(10.))
             .gap(px(6.))
-            .max_h(px(520.))
-            .overflow_y_scroll()
             .child(section_title(theme, "His conversations", None))
-            .children(rows)
+            .child(
+                div()
+                    .id("mc-sess-rows")
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .max_h(px(480.))
+                    .overflow_y_scroll()
+                    .children(rows),
+            )
             .into_any_element()
     }
 }

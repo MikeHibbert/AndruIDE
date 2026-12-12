@@ -21,6 +21,22 @@ const NOW_ROWS: usize = 3;
 const NOW_ROW_H: f32 = 26.;
 
 /// A scrollable page body with consistent padding.
+/// A page that does not scroll as a whole: the regions inside it scroll
+/// instead. WHY (Father, 12 Dec 2026: "it doesnt scroll the chat or the
+/// session list"): `page()` is the whole-page scroll box, so a page whose
+/// composer must stay in view has to hold its own scrolling areas.
+pub(super) fn page_fixed(id: &'static str) -> Stateful<Div> {
+    div()
+        .id(id)
+        .size_full()
+        .px(px(PAGE_PADDING))
+        .pt(px(22.))
+        .pb(px(40.))
+        .flex()
+        .flex_col()
+        .gap(px(26.))
+}
+
 pub(super) fn page(id: &'static str, scroll: &ScrollHandle) -> Stateful<Div> {
     div()
         .id(id)
