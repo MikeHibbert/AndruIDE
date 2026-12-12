@@ -13,7 +13,7 @@
 
 use std::time::Instant;
 
-use gpui::{AnyElement, Context, Div, FontWeight, Hsla, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, Window, Context, Div, FontWeight, Hsla, SharedString, div, prelude::*, px};
 
 use super::github::Load;
 use super::kit::{Button, card, spinner};
@@ -198,7 +198,16 @@ impl Root {
             .gap(px(8.))
             .child(board)
             .child(burn)
-            .child(health)
+            .child(
+                div()
+                    .id("mission-active-run-card")
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme.element_hover))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.navigate(Route::MissionJobs, window, cx)
+                    }))
+                    .child(health),
+            )
             .child(
                 div().flex_none().flex().items_center().child(
                     Button::icon_only("mission-refresh", "refresh-cw")
@@ -231,13 +240,7 @@ impl Root {
                 // WHY: count running jobs from the capacity the strip already
                 // read, so the headline tracks the fleet without a new fetch.
                 let running_jobs = self.mission.as_ref().and_then(|m| match m {
-                    Load::Ready(m) => Some(
-                        m.capacity
-                            .slots
-                            .iter()
-                            .filter(|s| s.running.as_deref().is_some_and(|r| !r.is_empty()))
-                            .count(),
-                    ),
+                    Load::Ready(m) => Some(m.capacity.busy_slots()),
                     _ => None,
                 });
                 run_card(theme, h, running_jobs)
@@ -677,3 +680,19 @@ mod tests {
         assert_eq!(capacity.busy_slots(), 2);
     }
 }
+
+// ---- work_8ad9febfd6: Phase 2.2 click-through --------------------------------
+// The card no longer owns a flat "Stalled" diagnosis. Father's spec (7 Dec
+// 2026): the strip shows "X Jobs ->" — the count of what is being worked —
+// and clicks through to mission_jobs.rs, where the fleet is listed by project
+// and "Stalled" is demoted to a per-job heartbeat badge inside that page.
+//
+// The old re-import of `mission_jobs::{observe_page, mission_jobs_page}` is
+// gone: root.rs's `Route::MissionJobs` / `Route::Observe` dispatch consumes
+// those page methods directly (stage-1 commit aa91629), so re-exporting them
+// here resolved to nothing and produced E0432. `JOBS_STALE_SECS` never existed
+// in mission_jobs.rs (its real clocks are HEALTH_STALE_SECS / STALE_SECS /
+// OBSERVE_STALE_SECS), so `JOBS_CLOCK` was deleted rather than patched. The
+// headline count itself is derived from `LiveCapacity::busy_slots()` in
+// run_card's caller — one map, card and gauge agree (7 Dec incident).
+
