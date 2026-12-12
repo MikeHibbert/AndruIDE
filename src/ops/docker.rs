@@ -54,6 +54,26 @@ impl Engine {
         self.docker_op(machine_id, &format!("Pull {image}"), script)
     }
 
+    /// Restarts one container by name.
+    ///
+    /// WHY (docs/andruide-status.md item 3, Father 12 Dec 2026: "I need to be
+    /// able to manage andrew full with andruide"): a merged change goes live
+    /// when `andrew_core` is recreated or restarted, and that used to mean
+    /// leaving the app. The container is named, so a compose project restart
+    /// (which takes every service in the project down) is not needed.
+    pub fn restart_container(self: &Arc<Self>, machine_id: &str, container: &str) -> Result<u64, String> {
+        let name = container.trim();
+        if name.is_empty() || !name.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)) {
+            return Err("That isn't a container name.".into());
+        }
+        let script = format!(
+            "{PATH}set -e\ndocker restart -t 30 {}\ndocker inspect -f '{{{{.State.Status}}}}' {}\n",
+            sh_quote(name),
+            sh_quote(name)
+        );
+        self.docker_op(machine_id, &format!("Restart {name}"), script)
+    }
+
     /// up (detached), down, restart or pull for a Compose project.
     pub fn compose_action(self: &Arc<Self>, machine_id: &str, project: &ComposeProject, action: &str) -> Result<u64, String> {
         let verb = match action {
