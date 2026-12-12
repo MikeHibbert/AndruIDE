@@ -478,13 +478,6 @@ pub struct PersistedAcp {
     /// Live session id, if any.
     pub session_id: Option<String>,
 }
-        parent_session_id: None,
-        turns: Vec::new(),
-        selected_turn: Some(0),
-        next_turn_seq: 0,
-    }
-}
-
 /// Phase 1.3 (work_f820c314de): ui/acp_session.rs turn-rail tests drive the
 /// real session state, not a copy — one stub, cfg(test) only. WHY: declared
 /// per the open-work directive (work_fb464e49b9); missing helper caused the
