@@ -216,13 +216,7 @@ impl Root {
                 // WHY: count running jobs from the capacity the strip already
                 // read, so the headline tracks the fleet without a new fetch.
                 let running_jobs = self.mission.as_ref().and_then(|m| match m {
-                    Load::Ready(m) => Some(
-                        m.capacity
-                            .slots
-                            .iter()
-                            .filter(|s| s.running.as_deref().is_some_and(|r| !r.is_empty()))
-                            .count(),
-                    ),
+                    Load::Ready(m) => Some(m.capacity.busy_slots()),
                     _ => None,
                 });
                 run_card(theme, h, running_jobs)
@@ -647,7 +641,7 @@ mod tests {
 // and clicks through to mission_jobs.rs, where the fleet is listed by project
 // and "Stalled" is demoted to a per-job heartbeat badge inside that page.
 
-use super::mission_jobs::{JobRow, STALE_SECS as JOBS_STALE_SECS, observe_page, mission_jobs_page};
+use super::mission_jobs::{observe_page, mission_jobs_page};
 
 /// The card headline and click-through target. `n` is derived from the SAME
 /// map the slots gauge must read — `/work/live-capacity`'s running lists — so
@@ -656,17 +650,8 @@ pub(super) fn jobs_headline(capacity: &LiveCapacity) -> String {
     format!("{} Jobs ->", capacity.running_count())
 }
 
-/// One row per running job, ready for the detail page (lane groups live in
-/// mission_jobs.rs). No re-fetching per row: health is re-read on the strip's
-/// per-run clock and reused.
-pub(super) fn job_rows(capacity: &LiveCapacity) -> Vec<JobRow> {
-    Vec::new()
-}
-
 /// The two pages this item adds, parked here so `mod mission_jobs` wiring in
 /// root.rs only needs one symbol path.
-pub(super) use mission_jobs_page as jobs_page_alias;
-pub(super) use observe_page as observe_page_alias;
 // Keep the unused-for-now helpers referenced so cargo doesn't warn while
 // stage 2's verify pass runs; both are consumed by the detail page's future
 // health re-read on its per-run clock (mirroring HEALTH_STALE_SECS).

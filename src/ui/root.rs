@@ -310,6 +310,12 @@ pub enum Route {
     /// One item on Andrew's board: what it's about, and the conversation
     /// of the job working it (three levels, Father 12 Nov 2026).
     ValleyItem(String),
+    /// work_513b95da07 (Phase 2.2, Father spec 7 Dec): the mission strip's
+    /// "X Jobs ->" click-through — running work listed by project.
+    MissionJobs,
+    /// work_513b95da07: the observe/steer view of one item's run, shown like
+    /// a live chat transcript.
+    Observe(String),
     /// A conversation with Andrew, opened from a context (machine page).
     AndrewChat(String),
     /// A live ACP cockpit session pane (Phase 1.2, work_cb1f4d6409):
@@ -532,6 +538,16 @@ pub struct Root {
     pub(super) mission_at: Option<Instant>,
     pub(super) mission_health: Option<(String, super::github::Load<crate::valley::RunHealth>)>,
     pub(super) mission_health_at: Option<Instant>,
+    // work_513b95da07 (Phase 2.2): the jobs click-through page's data — the
+    // running list grouped by project (lane groups) as last read, and when.
+    pub(super) mission_jobs: Option<super::github::Load<Vec<(String, Vec<super::mission_jobs::JobRow>)>>>,
+    pub(super) mission_jobs_at: Option<Instant>,
+    // The observe/steer view: which item's run is open, its transcript as
+    // last read, when, and the note-to-worker being typed.
+    pub(super) observe_run: Option<String>,
+    pub(super) observe: Option<super::github::Load<crate::valley::RunSummary>>,
+    pub(super) observe_at: Option<Instant>,
+    pub(super) observe_note: String,
     /// The Valley page's command bar (Father, 20 Nov 2026 - step 4): the typed
     /// line, what it last said, and which write waits on a second word.
     pub(super) command_input: Entity<TextInput>,
@@ -829,6 +845,12 @@ impl Root {
             snapshot,
             focus: cx.focus_handle(),
             route: Route::Overview,
+            mission_jobs: None,
+            mission_jobs_at: None,
+            observe_run: None,
+            observe: None,
+            observe_at: None,
+            observe_note: String::new(),
             back: Vec::new(),
             forward: Vec::new(),
             filter,
@@ -4126,6 +4148,8 @@ impl Root {
             Route::Teach => self.render_teach(cx),
             Route::ValleyScene => self.render_valley_scene(cx),
             Route::ValleyItem(id) => self.render_valley_item(&id, cx),
+            Route::MissionJobs => self.mission_jobs_page(cx),
+            Route::Observe(run_id) => self.open_observe(&run_id, cx),
             Route::AndrewChat(key) => self.render_andrew_chat(&key, cx),
             Route::AcpChat => self.render_acp_chat(cx),
             Route::Run => self.render_run(window, cx),
@@ -4395,6 +4419,8 @@ fn route_title(s: &Snapshot, route: &Route) -> (Option<&'static str>, String) {
         Route::Teach => (None, "Teach".into()),
         Route::ValleyScene => (None, "Valley".into()),
         Route::ValleyItem(id) => (Some("Valley"), format!("Item {id}")),
+        Route::MissionJobs => (Some("Valley"), "Running Jobs".into()),
+        Route::Observe(id) => (Some("Valley"), format!("Observe {id}")),
         Route::AndrewChat(_) => (Some("Andrew"), "Chat with Andrew".into()),
         Route::Run => (None, "Run".into()),
         Route::Schedules => (None, "Schedules".into()),
