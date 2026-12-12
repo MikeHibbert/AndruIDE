@@ -461,13 +461,47 @@ impl Valley {
         mode: &str,
         interrupt: bool,
     ) -> Result<ChatOut, String> {
+        self.post_chat(ChatIn {
+            session_id: session_id.to_string(),
+            message: message.to_string(),
+            mode: mode.to_string(),
+            interrupt,
+            wav_b64: String::new(),
+        })
+        .await
+    }
+
+    /// A spoken turn: the same /chat, carrying the recording instead of typed
+    /// words. WHY (Father, 12 Dec 2026: "we're going to need to do some stt
+    /// conversion" — his desktop STT app cannot paste into the window):
+    /// Andrew transcribes `wav_b64` himself, so the words never travel through
+    /// this computer's clipboard.
+    pub async fn chat_voice(
+        &self,
+        session_id: &str,
+        message: &str,
+        mode: &str,
+        wav_b64: &str,
+    ) -> Result<ChatOut, String> {
+        self.post_chat(ChatIn {
+            session_id: session_id.to_string(),
+            message: message.to_string(),
+            mode: mode.to_string(),
+            interrupt: false,
+            wav_b64: wav_b64.to_string(),
+        })
+        .await
+    }
+
+    /// One chat turn on the wire, whichever lane built it.
+    async fn post_chat(&self, body: ChatIn) -> Result<ChatOut, String> {
         if !self.configured() {
             return Err("The valley isn't configured — set it in Settings → Valley.".into());
         }
-        let body = ChatIn { session_id: session_id.to_string(), message: message.to_string(), mode: mode.to_string(), interrupt };
+        let request = body;
         let mut url = self.url_for("/chat");
         let mut resp = self
-            .auth(self.http.post(&url).json(&body))
+            .auth(self.http.post(&url).json(&request))
             .send()
             .await
             .map_err(|e| format!("Couldn't reach Andrew at {url}: {e}"))?;
@@ -475,7 +509,7 @@ impl Valley {
             let _ = self.prefix.set("/api".to_string());
             url = self.url_for("/chat");
             resp = self
-                .auth(self.http.post(&url).json(&body))
+                .auth(self.http.post(&url).json(&request))
                 .send()
                 .await
                 .map_err(|e| format!("Couldn't reach Andrew at {url}: {e}"))?;
@@ -1056,17 +1090,42 @@ impl Valley {
     }
 
     /// One conversation's transcript: Andrew's turns and Dad's.
+    ///
+    /// WHY a 404 is not an error here (Father, 12 Dec 2026: "cant chat with
+    /// andrew-1"): AndruIDE names its own conversation
+    /// (`chat:andruide-machine-<machine>`), so the first visit asks about an
+    /// id Andrew has never heard of. His GET /sessions/{id} then answers 404
+    /// `{"detail":"Session not found"}` (probed live 12 Dec 2026, while
+    /// POST /api/chat on the same id answered 200 and made the session). The
+    /// page showed that as a red failure where a brand-new conversation
+    /// belongs. An empty transcript lets the composer open it with its first
+    /// turn, which is the turn that creates it.
     pub async fn read_session(&self, id: &str) -> Result<SessionRead, String> {
         if !self.configured() {
             return Err("The valley isn't configured — set it in Settings › Valley.".into());
         }
-        let resp = self
-            .get(&format!("/sessions/{}", id.replace(' ', "%20")))
+        let path = format!("/sessions/{}", id.replace(' ', "%20"));
+        let mut url = self.url_for(&path);
+        let mut resp = self
+            .auth(self.http.get(&url))
+            .send()
+            .await
+            .map_err(|e| format!("Couldn't reach the valley at {url}: {e}"))?;
+        if self.can_learn() && Self::looks_like_html(&resp) {
+            let _ = self.prefix.set("/api".to_string());
+            url = self.url_for(&path);
+            resp = self
+                .auth(self.http.get(&url))
+                .send()
+                .await
+                .map_err(|e| format!("Couldn't reach the valley at {url}: {e}"))?;
+        }
+        let status = resp.status();
+        let body = resp
+            .text()
             .await
             .map_err(|e| format!("The conversation: {e}"))?;
-        resp.json::<SessionRead>()
-            .await
-            .map_err(|e| format!("The transcript isn't the shape we expect: {e}"))
+        session_from(id, status, &body)
     }
 
     /// Andrew's one-place settings (GET /api/settings; Andrew redacts the
@@ -1441,6 +1500,26 @@ pub struct SessionRead {
     pub messages: Vec<SessionTurn>,
 }
 
+/// What a transcript read means. A 404 is a conversation Andrew has not
+/// heard of yet — AndruIDE names its own sessions, so that is the normal
+/// first visit, not a fault (live probe 12 Dec 2026: GET
+/// /api/sessions/chat:andruide-machine-<name> → 404 "Session not found"
+/// until the first turn lands).
+fn session_from(
+    id: &str,
+    status: reqwest::StatusCode,
+    body: &str,
+) -> Result<SessionRead, String> {
+    if status == reqwest::StatusCode::NOT_FOUND {
+        return Ok(SessionRead { session_id: id.to_string(), messages: Vec::new() });
+    }
+    if !status.is_success() {
+        return Err(format!("The conversation: The valley answered HTTP status {status}"));
+    }
+    serde_json::from_str::<SessionRead>(body)
+        .map_err(|e| format!("The transcript isn't the shape we expect: {e}"))
+}
+
 /// The body of a chat turn.
 #[derive(serde::Serialize)]
 pub struct ChatIn {
@@ -1452,6 +1531,12 @@ pub struct ChatIn {
     /// field doesn't even go on the wire there.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub interrupt: bool,
+    /// What Father said, as a base64 WAV (Father, 12 Dec 2026). Andrew's chat
+    /// already transcribes this field — the web UI's mic rides the same one —
+    /// so dictation in AndruIDE needs no new endpoint on his side. Empty on a
+    /// typed turn, so it doesn't even go on the wire there.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub wav_b64: String,
 }
 
 /// How many runs want a person right now (a checkpoint holds them).
@@ -2565,6 +2650,29 @@ mod tests {
         assert_eq!(read.messages[1].role, "assistant");
         assert!(read.messages[1].content.contains("waiting on you"));
         assert!(read.messages[1].timestamp.is_some(), "the timestamp rides along");
+    }
+
+    #[test]
+    fn a_new_conversation_reads_as_empty_not_as_a_failure() {
+        // The live answer for a session AndruIDE has not opened yet.
+        let read = session_from(
+            "chat:andruide-machine-desktop-pivu886",
+            reqwest::StatusCode::NOT_FOUND,
+            r##"{"detail":"Session not found"}"##,
+        )
+        .expect("a 404 is a new conversation, not an error");
+        assert_eq!(read.session_id, "chat:andruide-machine-desktop-pivu886");
+        assert!(read.messages.is_empty(), "no words yet");
+    }
+
+    #[test]
+    fn a_real_transcript_still_lands_and_a_real_fault_still_shows() {
+        let read = session_from("chat:andruide-machine-beelink", reqwest::StatusCode::OK, TRANSCRIPT_FIXTURE)
+            .expect("the live shape parses");
+        assert_eq!(read.messages.len(), 2);
+        let fault = session_from("x", reqwest::StatusCode::INTERNAL_SERVER_ERROR, "boom")
+            .expect_err("a 500 is still a fault");
+        assert!(fault.contains("500"), "the status rides in the message: {fault}");
     }
 }
 
