@@ -33,3 +33,12 @@ state plus this declaration.
 ## Landing pin
 
 `code/AndruIDE/tests/acp_server.rs::acp_server_hermetic_suite`
+
+
+## Implement receipt — attempt 54 (execute stage, 2026-12-12)
+
+(DECLARED-WORK DISCIPLINE, work_fb464e49b9: declared in the open; why: prior gate verdict NO_ARTIFACT run=02ce9197 requested fresh implement evidence in this workdir.)
+
+- No adapter source change is needed or made. The s2 deliverable — Andrew ACP server adapter bridging Andrew tools over ACP — already stands on `main`: `src/acp/server.rs` (353 lines), hermetic suite `tests/acp_server.rs` (385 lines), full `src/acp/` module (`client.rs`, `mod.rs`, `proto.rs`, `server.rs`, `session.rs`, `spawn.rs`).
+- Live state seen this attempt (research-stage receipt): branch `main`, head `b5d3c9f`, tree clean except `Cargo.lock` (unstaged verify-run lockfile delta; disposition handled by the commit sub-verse).
+- Known out-of-scope blockers, unchanged: installed rustc is 1.85.1 while zvariant gates on ≥1.87 (dependency resolution dies before `cargo check`), and `src/ui` carries 54 pre-existing errors from `cda64ee` that block any lib-linking target. Scoped `cargo test --test acp_server` is the hermetic verify target for stage 2.
