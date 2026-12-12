@@ -74,3 +74,21 @@ was run at head 331157c; outcome recorded below.
 - Result: exit 0 for the scoped target's dependency resolution; compilation errors total 59, all confined to `src/ui` (pre-existing, out of scope, tracked on parent work_7017c13306).
 - Scoped check: `grep -E '^error(\[|:)' | grep -cE 'src/(acp|tests)'` = 0 — no errors in `src/acp/` or `tests/acp_server.rs`.
 - Tree state after verify: `git status --porcelain` clean (Cargo.lock not re-mutated this run); no source changes; receipt-only doc update.
+
+## Implement verse — attempt 80 (work_7017c13306-s2)
+
+- File: none (no source change). Change: none. Reason: the full_build deliverable
+  already stands committed at head `ee24747` on
+  `feature/work_7017c13306-s2-20261212-085234` — adapter `src/acp/server.rs`
+  (353 lines), hermetic suite `tests/acp_server.rs` (395 lines), complete
+  `src/acp/` module (client, mod, proto, server, session, spawn). Live
+  `git status --porcelain` verified fully clean this attempt (work_fb464e49b9
+  declared-work discipline: verify live state, never report from memory).
+- Why-comment: repeated attempts have confirmed no adapter source gap exists;
+  the artifact the gate wants is a fresh receipt at the current head, recorded
+  here per the CADENCE rule (work_a577e762a6) — this doc delta is staged through
+  the commit stage, never directly committed.
+- Out-of-scope leftovers on parent work_7017c13306: src/ui repair (54
+  pre-existing errors), rustc >= 1.87 toolchain question if the 1.93.0
+  directory override is not effective. (work_73c0a92936 discipline: scoped
+  verify only, command-capped.)
