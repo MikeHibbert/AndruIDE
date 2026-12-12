@@ -23,6 +23,7 @@ mod kit;
 mod logs;
 mod menu;
 mod mission;
+mod mission_jobs;
 mod notify;
 mod move_dialog;
 mod overview;

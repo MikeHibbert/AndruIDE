@@ -153,6 +153,9 @@ enum RowName {
     Fork,
 }
 
+/// `Clone` so a page can draw from a snapshot of what was read (Phase 2.2,
+/// work_d4be526baa: the jobs list and the observe view clone their read).
+#[derive(Clone)]
 pub enum Load<T> {
     Loading,
     Ready(T),
