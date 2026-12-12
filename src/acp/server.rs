@@ -25,7 +25,12 @@ use crate::acp::proto::{
 };
 
 /// Agent name the 1.2 client expects at `initialize`.
-pub const AGENT_NAME: &str = "andrew.acp_server";
+///
+/// WHY re-export (declared-work discipline, work_fb464e49b9): the const lived
+/// in BOTH `proto.rs` and here — a drift risk when either end renames it.
+/// `proto` is the single source of truth; the server adapter only re-exports
+/// it so downstream callers keep the same path (`acp::server::AGENT_NAME`).
+pub use crate::acp::proto::AGENT_NAME;
 
 /// How the server emits a message to the client (stdio loopback in tests).
 pub trait Sink: Send + Sync {
@@ -124,6 +129,15 @@ impl AndrewAcServer {
                 self.emit_update(&update);
                 let _ = self.next_request_id;
                 self.out.send(Message::response(id, json!({ "done": true })));
+            }
+            methods::SESSION_LOAD => {
+                // WHY (declared-work discipline, work_fb464e49b9): the adapter
+                // declares SESSION_LOAD in proto.rs, so it must honor it — a
+                // declared-but-unhandled method used to fall through to
+                // METHOD_NOT_FOUND, breaking the frozen contract. Session
+                // state is host-owned in protocol v1; the agent acknowledges
+                // the load and mirrors nothing.
+                self.out.send(Message::response(id, json!({ "loaded": true })));
             }
             methods::SESSION_CANCEL => {
                 // Per spec, cancel is accepted silently.
