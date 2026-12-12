@@ -1,0 +1,8 @@
+# Pin the toolchain for every cargo invocation (verse or human).
+# WHY (work_7017c13306-s2 verify receipt, attempt 80): PATH rustc 1.85.1
+# fails the zvariant/ctutils/icu >= 1.87 requirements; 1.93.0 was confirmed
+# live to resolve them. Pinning here removes the per-run PATH gymnastics
+# that caused scoped verify runs to burn their budget on toolchain-gate
+# errors instead of building.
+[toolchain]
+channel = "1.93.0"
