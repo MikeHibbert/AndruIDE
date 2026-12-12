@@ -23,7 +23,11 @@ mod kit;
 mod logs;
 mod menu;
 mod mission;
+<<<<<<< HEAD
 pub mod mission_jobs;
+=======
+mod mission_jobs;
+>>>>>>> origin/main
 mod notify;
 mod move_dialog;
 mod overview;
@@ -669,3 +673,8 @@ pub(crate) fn title_bar_press(e: &gpui::MouseDownEvent, window: &mut gpui::Windo
     #[cfg(not(target_os = "macos"))]
     window.start_window_move();
 }
+mod command_bar; // Phase 2.1: Ctrl+K command bar (work_1d0c4e55f3) — verbs over the cached board, non-verb input as ACP turns
+
+// Phase 2.4 triage console lane-merge module (work_2313783ea2) — unified
+// failures/wakes/verdicts listing with transcript deep links, no-shame framing.
+pub mod triage_console;

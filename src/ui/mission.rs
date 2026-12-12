@@ -176,7 +176,14 @@ impl Root {
             Some(Load::Ready(m)) => burn_card(theme, &m.capacity),
             _ => div().into_any_element(),
         };
-        let health = self.health_card(theme, &active_run);
+        // Phase 2.2 (work_d4be526baa): the card's "X jobs ->" is a way in,
+        // not just a count. The click opens the list by project.
+        let health = div()
+            .id("mission-jobs-card")
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, window, cx| this.navigate(Route::MissionJobs, window, cx)))
+            .child(self.health_card(theme, &active_run))
+            .into_any_element();
         div()
             .flex()
             .flex_wrap()

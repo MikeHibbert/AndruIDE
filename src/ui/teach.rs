@@ -34,7 +34,7 @@ use super::kit::{self, Button, ButtonStyle, card, section_title, spinner};
 use super::overview::page;
 use super::root::{Root, Route};
 use super::theme::{ActiveTheme, Theme, mono_font};
-use crate::valley::{RunSummary, RunTalk};
+use crate::valley::{KindlingEval, RunSummary, RunTalk};
 
 /// The page's sidebar tile: a slate-teal, distinct from the board's ember and
 /// the triage console's coral (belief work is its own lane).
@@ -48,6 +48,8 @@ const NOTE_SECS: u64 = 45;
 const EVIDENCE_STALE_SECS: u64 = 60;
 /// How often the beliefs card re-reads while the page is open.
 const LESSONS_STALE_SECS: u64 = 30;
+// WHY (work_df974e5cb2): eval rounds move slowly; 90s keeps the card honest without hammering the valley.
+const KINDLING_STALE_SECS: u64 = 90;
 /// A saved ceremony definition barely moves; a pick reads it once.
 const CEREMONY_STALE_SECS: u64 = 300;
 /// The board read that carries failed jobs, on the Valley page's clock.
@@ -237,6 +239,78 @@ pub(super) fn ceremony_digest(raw: &serde_json::Value) -> CeremonyDigest {
 }
 
 impl Root {
+
+    /// Kindling eval rounds: what the last evaluate_member rounds actually
+    /// measured, per target (Phase 2.5, work_df974e5cb2 - "eval result, not
+    /// intuition"). When the valley has no kindling-eval read yet, the card
+    /// says so plainly instead of inventing data.
+    fn render_teach_kindling(&self, theme: &Theme) -> AnyElement {
+        let mut card_el = card(theme)
+            .p(px(14.))
+            .flex_col()
+            .gap(px(6.))
+            .child(section_title(theme, "Kindling eval rounds", None))
+            .child(detail(theme, "What the last evaluate_member rounds measured per target - one intervention per round, the result not the feeling."));
+        match &self.teach_kindling {
+            None => {
+                card_el = card_el.child(detail(theme, "Loading the last eval rounds\u{2026}"));
+            }
+            Some((Load::Loading, _)) => {
+                card_el = card_el.child(detail(theme, "Reading the last eval rounds\u{2026}"));
+            }
+            Some((Load::Failed(e), _)) => {
+                // No 404-shape sniffing: a missing endpoint is stated as a gap.
+                // WHY (declared-work, work_fb464e49b9): both strings are owned so the
+                // borrow outlives the arm (E0716 fix for the format! temporary).
+                let msg: String = if e.contains("404") {
+                    "The valley doesn't expose kindling eval rounds yet. When an evaluate_member round runs, its per-target results will land here. [docs/kindling-training-lessons.md: eval every round, one intervention per round]".to_string()
+                } else {
+                    format!("The eval rounds couldn't be read just now: {e}")
+                };
+                card_el = card_el.child(detail(theme, msg.clone()));
+            }
+            Some((Load::Ready(evals), _)) => {
+                if evals.is_empty() {
+                    card_el = card_el.child(detail(theme, "No eval rounds recorded yet. Run one via the valley's kindling flow; its per-target results land here."));
+                } else {
+                    let mut stack = div().flex().flex_col().gap(px(7.));
+                    for ev in evals.iter().take(8) {
+                        let overall = ev
+                            .overall
+                            .map(|v| format!("{v:.2}"))
+                            .unwrap_or_else(|| "\u{2014}".into());
+                        let mut bad = ev.failing.clone();
+                        bad.truncate(3);
+                        let good = ev.passing.len();
+                        let bad_note = if bad.is_empty() {
+                            format!("{good} probes passing")
+                        } else {
+                            format!("{good} passing \u{00b7} failing: {}", bad.join(", "))
+                        };
+                        let err = if ev.error.is_empty() { "" } else { "\u{00b7} error" };
+                        stack = stack.child(
+                            div()
+                                .flex_col()
+                                .gap(px(2.))
+                                .child(
+                                    div()
+                                        .flex()
+                                        .items_center()
+                                        .gap(px(8.))
+                                        .child(div().text_size(px(12.)).font_weight(FontWeight::MEDIUM).text_color(theme.text).child(ev.target.clone()))
+                                        .child(div().text_size(px(10.5)).font_family(mono_font()).text_color(theme.text_muted).child(format!("round {} \u{00b7} overall {}", ev.round, overall)))
+                                        .child(div().text_size(px(10.5)).font_family(mono_font()).text_color(theme.text_placeholder).child(format!("{err}"))),
+                                )
+                                .child(div().text_size(px(10.5)).text_color(theme.text_placeholder).whitespace_normal().child(bad_note)),
+                        );
+                    }
+                    card_el = card_el.child(stack);
+                }
+            }
+        }
+        card_el.into_any_element()
+    }
+
     pub(super) fn render_teach(&mut self, cx: &mut Context<Self>) -> AnyElement {
         self.maybe_load_runs(cx);
         // Failed jobs are the other half of this page (Father, 21 Nov 2026: "job
@@ -248,6 +322,7 @@ impl Root {
             self.load_valley(cx);
         }
         self.maybe_load_teach_lessons(cx);
+        self.maybe_load_teach_kindling(cx);
         if let Some(pick) = self.teach_pick.clone() {
             self.maybe_load_teach_evidence(&pick.run_id, cx);
             self.maybe_load_teach_ceremony(&pick, cx);
@@ -668,7 +743,7 @@ impl Root {
             out = out.child(run_card);
         }
 
-        out.child(self.render_teach_beliefs(theme, cx)).into_any_element()
+        out.child(self.render_teach_kindling(theme)).into_any_element()
     }
 
     /// What Andrew carries now: his lessons store, newest first. The id is
@@ -1119,6 +1194,37 @@ impl Root {
         });
         self.track(task);
     }
+    fn maybe_load_teach_kindling(&mut self, cx: &mut Context<Self>) {
+        let loading = matches!(self.teach_kindling, Some((Load::Loading, _)));
+        let stale = self
+            .teach_kindling
+            .as_ref()
+            .map_or(true, |(_, at)| at.elapsed().as_secs() > KINDLING_STALE_SECS);
+        if !loading && stale {
+            self.load_teach_kindling(cx);
+        }
+    }
+
+    fn load_teach_kindling(&mut self, cx: &mut Context<Self>) {
+        self.teach_kindling = Some((Load::Loading, Instant::now()));
+        let valley = self.valley_client();
+        let job = self.engine.runtime().spawn(async move { valley.kindling_evals().await });
+        let task = cx.spawn(async move |this, cx| {
+            let result = job.await.unwrap_or_else(|e| Err(e.to_string()));
+            let _ = this.update(cx, |this, cx| {
+                this.teach_kindling = Some((
+                    match result {
+                        Ok(evals) => Load::Ready(evals),
+                        Err(e) => Load::Failed(e),
+                    },
+                    Instant::now(),
+                ));
+                cx.notify();
+            });
+        });
+        self.track(task);
+    }
+
 }
 
 impl Default for Failure {

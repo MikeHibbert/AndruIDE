@@ -130,6 +130,15 @@ impl AndrewAcServer {
                 let _ = self.next_request_id;
                 self.out.send(Message::response(id, json!({ "done": true })));
             }
+            methods::SESSION_LOAD => {
+                // WHY (declared-work discipline, work_fb464e49b9): the adapter
+                // declares SESSION_LOAD in proto.rs, so it must honor it — a
+                // declared-but-unhandled method used to fall through to
+                // METHOD_NOT_FOUND, breaking the frozen contract. Session
+                // state is host-owned in protocol v1; the agent acknowledges
+                // the load and mirrors nothing.
+                self.out.send(Message::response(id, json!({ "loaded": true })));
+            }
             methods::SESSION_CANCEL => {
                 // Per spec, cancel is accepted silently.
                 self.out.send(Message::response(id, json!({ "cancelled": true })));

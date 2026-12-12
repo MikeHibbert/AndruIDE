@@ -299,6 +299,11 @@ pub enum Route {
     /// runs, claims the board outlived, failures worth another go
     /// (mission-control step 5).
     Triage,
+    /// The running jobs, listed by project (Phase 2.2, work_d4be526baa): the
+    /// page the mission strip's "X jobs ->" card clicks through to.
+    MissionJobs,
+    /// One running job, observed and steered (Phase 2.2): the run id.
+    Observe(String),
     /// Steer his beliefs, not just his queue (Father, 21 Nov 2026): point at a
     /// failure, say how it should have gone, and let Andrew introspect why he
     /// didn't match before he offers a belief to change.
@@ -538,6 +543,7 @@ pub struct Root {
     pub(super) mission_at: Option<Instant>,
     pub(super) mission_health: Option<(String, super::github::Load<crate::valley::RunHealth>)>,
     pub(super) mission_health_at: Option<Instant>,
+<<<<<<< HEAD
     // work_513b95da07 (Phase 2.2): the jobs click-through page's data — the
     // running list grouped by project (lane groups) as last read, and when.
     pub(super) mission_jobs: Option<super::github::Load<Vec<(String, Vec<super::mission_jobs::JobRow>)>>>,
@@ -548,6 +554,18 @@ pub struct Root {
     pub(super) observe: Option<super::github::Load<crate::valley::RunSummary>>,
     pub(super) observe_at: Option<Instant>,
     pub(super) observe_note: String,
+=======
+    /// Phase 2.2 (work_d4be526baa, Father 7 Dec 2026): the running jobs by
+    /// project, read from /work/live-capacity and named by the board, and the
+    /// one run the observe/steer view holds open.
+    pub(super) mission_jobs: Option<super::github::Load<super::mission_jobs::JobList>>,
+    pub(super) mission_jobs_at: Option<Instant>,
+    pub(super) observe_run: Option<String>,
+    pub(super) observe: Option<super::github::Load<super::mission_jobs::Observe>>,
+    pub(super) observe_at: Option<Instant>,
+    pub(super) observe_answer: HashMap<String, Entity<TextInput>>,
+    pub(super) observe_armed: Option<(String, Instant)>,
+>>>>>>> origin/main
     /// The Valley page's command bar (Father, 20 Nov 2026 - step 4): the typed
     /// line, what it last said, and which write waits on a second word.
     pub(super) command_input: Entity<TextInput>,
@@ -585,6 +603,8 @@ pub struct Root {
     pub(super) teach_run: Option<(super::github::Load<crate::valley::RunTalk>, Instant)>,
     pub(super) teach_run_id: Option<String>,
     pub(super) teach_lessons: Option<(super::github::Load<Vec<crate::valley::Lesson>>, Instant)>,
+    // WHY (work_df974e5cb2): kindling eval rounds feed the teach lane's coach view.
+    pub(super) teach_kindling: Option<(super::github::Load<Vec<crate::valley::KindlingEval>>, Instant)>,
     pub(super) teach_armed: Option<(String, Instant)>,
     pub(super) teach_note: Option<(String, bool, Instant)>,
     /// Valleys on the local network, as last heard over mDNS.
@@ -909,6 +929,13 @@ impl Root {
             mission_at: None,
             mission_health: None,
             mission_health_at: None,
+            mission_jobs: None,
+            mission_jobs_at: None,
+            observe_run: None,
+            observe: None,
+            observe_at: None,
+            observe_answer: HashMap::new(),
+            observe_armed: None,
             valleys: Vec::new(),
             valleys_scanning: false,
             rescue_reports: None,
@@ -941,6 +968,7 @@ impl Root {
             teach_run: None,
             teach_run_id: None,
             teach_lessons: None,
+            teach_kindling: None,
             teach_armed: None,
             teach_note: None,
             run_picked: None,
@@ -1301,6 +1329,12 @@ impl Root {
             "usage" => self.navigate(Route::Usage, window, cx),
             "valley" => self.navigate(Route::Valley, window, cx),
             "triage" => self.navigate(Route::Triage, window, cx),
+            // "mission-jobs", or "observe:<run-id>" for one run.
+            "mission-jobs" => self.navigate(Route::MissionJobs, window, cx),
+            "observe" => {
+                self.open_observe(arg.to_string(), cx);
+                self.navigate(Route::Observe(arg.to_string()), window, cx);
+            }
             "valley-scene" => self.navigate(Route::ValleyScene, window, cx),
             // "schedules", or "schedules:<machine>/<id>" with that one's runs open.
             "schedules" => {
@@ -4144,6 +4178,8 @@ impl Root {
             Route::Activity => self.render_activity(cx).into_any_element(),
             Route::Usage => self.render_usage(cx),
             Route::Valley => self.render_valley(cx),
+            Route::MissionJobs => self.render_mission_jobs(cx),
+            Route::Observe(id) => self.render_observe(cx, &id),
             Route::Triage => self.render_triage(cx),
             Route::Teach => self.render_teach(cx),
             Route::ValleyScene => self.render_valley_scene(cx),
@@ -4418,6 +4454,8 @@ fn route_title(s: &Snapshot, route: &Route) -> (Option<&'static str>, String) {
         // Titles track the nav rename (Father 18 Nov 2026 screenshot review):
         // the work board says what it is; the scene is "the Valley".
         Route::Valley => (None, "Work Board".into()),
+        Route::MissionJobs => (Some("Work Board"), "Active jobs".into()),
+        Route::Observe(id) => (Some("Work Board"), format!("Run {id}")),
         Route::Triage => (None, "Triage".into()),
         Route::Teach => (None, "Teach".into()),
         Route::ValleyScene => (None, "Valley".into()),
