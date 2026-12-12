@@ -674,3 +674,14 @@ mod command_bar; // Phase 2.1: Ctrl+K command bar (work_1d0c4e55f3) — verbs ov
 // Phase 2.4 triage console lane-merge module (work_2313783ea2) — unified
 // failures/wakes/verdicts listing with transcript deep links, no-shame framing.
 pub mod triage_console;
+
+// Phase 2.2 observe/steer layer (work_d4be526baa, Father spec 7 Dec 2026):
+// the pure lane-grouping / heartbeat / transcript / steer-contract logic the
+// mission strip's "X jobs →" card clicks through to.
+pub mod observe;
+
+// Phase 2.3 landing desk (work_3c2367592d, docs/andruide_enhancements.md §2.3):
+// the GitHub PR-queue screen where merge is Father's explicit click only.
+// Logic core here for testability; the GPUI view follows in the next stage
+// verse once the ui router's view pattern is wired.
+pub mod landing;

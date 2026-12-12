@@ -215,6 +215,16 @@ impl Root {
             Some((_, Load::Ready(h))) if h.run_id == *run_id || h.run_id.is_empty() => {
                 // WHY: count running jobs from the capacity the strip already
                 // read, so the headline tracks the fleet without a new fetch.
+                // work_d4be526baa: the failed badge reads the board's failed
+                // total from the stats the strip already fetched in
+                // load_mission - no second endpoint, same payload the board
+                // card shows. Board-wide by shape (the valley's StatCounts has
+                // no per-project split); the per-project list joins against
+                // item detail in the observe view.
+                let mission_failed = self.mission.as_ref().and_then(|m| match m {
+                    Load::Ready(m) => Some(m.stats.work.failed),
+                    _ => None,
+                }).unwrap_or(0);
                 let running_jobs = self.mission.as_ref().and_then(|m| match m {
                     Load::Ready(m) => Some(
                         m.capacity
@@ -225,7 +235,7 @@ impl Root {
                     ),
                     _ => None,
                 });
-                run_card(theme, h, running_jobs)
+                run_card(theme, h, running_jobs, mission_failed)
             }
             Some((_, Load::Loading)) => card(theme)
                 .p(px(12.))
@@ -353,7 +363,7 @@ fn burn_card(theme: &Theme, capacity: &LiveCapacity) -> AnyElement {
     .into_any_element()
 }
 
-fn run_card(theme: &Theme, health: &RunHealth, running_jobs: Option<usize>) -> AnyElement {
+fn run_card(theme: &Theme, health: &RunHealth, running_jobs: Option<usize>, failed: usize) -> AnyElement {
     let (color, verdict_word) = verdict_style(theme, &health.verdict);
     // work_63589a3c28: the headline is the fleet, not a diagnosis. While the
     // board claims a run, the card says how many jobs the valley is working
@@ -371,6 +381,21 @@ fn run_card(theme: &Theme, health: &RunHealth, running_jobs: Option<usize>) -> A
                 .items_end()
                 .gap(px(6.))
                 .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).text_color(color).child(word))
+                .when(running_jobs.is_some(), |d| {
+                    // work_d4be526baa: the failed badge only belongs beside the
+                    // fleet count; when the fleet is unknown we fall back to the
+                    // demoted verdict word with no synthetic badge.
+                    let w = failed_word(failed);
+                    d.when(!w.is_empty(), |d| {
+                        d.child(
+                            div()
+                                .text_size(px(11.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme.warning)
+                                .child(w),
+                        )
+                    })
+                })
                 .child(
                     div()
                         .text_size(px(11.))
@@ -423,6 +448,18 @@ fn basis_word(basis: Option<&str>) -> String {
         Some("rate_table") => "rate table".to_string(),
         Some(other) if !other.is_empty() => other.to_string(),
         _ => "no basis".to_string(),
+    }
+}
+
+/// work_d4be526baa (Father, 7 Dec 2026 18:15): the jobs card carries a small
+/// failed badge beside the count ("3 jobs → · 5 failed") so a failing board
+/// reads as "something needs investigation", not as a flat headline. Empty
+/// string when nothing failed — the badge must never render as "0 failed".
+fn failed_word(failed: usize) -> String {
+    if failed == 0 {
+        String::new()
+    } else {
+        format!("· {failed} failed")
     }
 }
 
