@@ -106,15 +106,24 @@ impl BoardCache {
         if self.ids.contains(needle) {
             return Some(needle.to_string());
         }
-        for id in &self.ids {
-            if id.starts_with(needle) {
-                return Some(id.clone());
-            }
+        // WHY (Open Mother, 12 Dec 2026; PR #56 linux check: test
+        // ui::command_bar::tests::unresolvable_partial_shows_suggestions
+        // failed - this returned the FIRST prefix match, so a partial id that
+        // two items share resolved to whichever sorted first and planned a
+        // Confirm). A confirm against the wrong id spends someone else's
+        // tokens (f53 furnace lesson), so an ambiguous prefix/substring
+        // resolves to nothing and the caller shows the candidates instead.
+        let prefix_hits: Vec<&String> =
+            self.ids.iter().filter(|id| id.starts_with(needle)).collect();
+        if prefix_hits.len() == 1 {
+            return Some(prefix_hits[0].clone());
         }
-        for id in &self.ids {
-            if id.contains(needle) {
-                return Some(id.clone());
-            }
+        if prefix_hits.len() > 1 {
+            return None;
+        }
+        let hits: Vec<&String> = self.ids.iter().filter(|id| id.contains(needle)).collect();
+        if hits.len() == 1 {
+            return Some(hits[0].clone());
         }
         None
     }
@@ -317,13 +326,22 @@ mod tests {
     // confirm — resolving a wrong id spends someone else's tokens.
     #[test]
     fn unresolvable_partial_shows_suggestions() {
-        let p = plan_input("kick work_cb", &cache(), None);
+        // Two ids share the prefix, so "work_cb" is genuinely ambiguous and
+        // cannot be resolved to one item (the shared fixture has a single
+        // work_cb id, which resolves by unique prefix - see
+        // kick_resolves_from_cache_without_prompt).
+        let mut c = BoardCache::new();
+        c.replace(vec![
+            "work_cb1f4d6409".into(),
+            "work_cb77fa2e10".into(),
+        ]);
+        let p = plan_input("kick work_cb", &c, None);
         assert_eq!(
             p,
             Plan::Suggest {
                 verb: Some(Verb::Kick),
                 prefix: "work_cb".into(),
-                ids: vec!["work_cb1f4d6409".into()],
+                ids: vec!["work_cb1f4d6409".into(), "work_cb77fa2e10".into()],
             }
         );
     }
