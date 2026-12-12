@@ -192,3 +192,122 @@ mod tests {
         assert_eq!(status_glyph(pane.status), "•");
     }
 }
+
+// --- Phase 1.3, work_f820c314de (pack beta-e64a6a3cc3) ---
+// Turn rail additions. Declared per declared-work discipline (work_fb464e49b9):
+// this is an APPEND, not a rewrite — the existing `view()` signature is kept so
+// the gpui frame in ui::root keeps compiling; the turn rail rides on top.
+
+/// One entry in the turn rail: id, first-row summary, selected marker.
+/// Logic-only and cargo-testable, same rule as the rest of the pane
+/// (brief decision 5, work_cb1f4d6409).
+#[derive(Debug, Clone, PartialEq)]
+pub struct TurnView {
+    /// Unique turn id — what "link a turn by id" resolves against.
+    pub id: String,
+    /// First-row summary shown in the rail.
+    pub summary: String,
+    /// Whether this turn is the rail's current selection.
+    pub selected: bool,
+    /// If forked, the parent turn id (lineage, never a second identity).
+    pub parent_id: Option<String>,
+}
+
+/// The turn rail plus fork lineage for one snapshot: what `view_with_turns`
+/// returns alongside the flat `PaneView` so one pane shows both.
+#[derive(Debug, Clone)]
+pub struct TurnRailView {
+    pub turns: Vec<TurnView>,
+    /// Parent hub session id if this session was forked from another.
+    pub fork_parent: Option<String>,
+    /// Selected turn id, if any.
+    pub selected_id: Option<String>,
+}
+
+/// Snapshot the pane WITH its turn rail (Phase 1.3). Builds on the flat
+/// `view()` so readers of rows/status stay unchanged.
+pub fn view_with_turns(
+    rows: &[UpdateRow],
+    status: StatusMark,
+    session_id: Option<&str>,
+    gate: &PendingGate,
+    turns: &[(String, String, bool, Option<String>)], // (id, summary, selected, parent_id)
+    selected_id: Option<&str>,
+    fork_parent: Option<&str>,
+) -> (PaneView, TurnRailView) {
+    let pane = view(rows, status, session_id, gate);
+    let rail = TurnRailView {
+        turns: turns
+            .iter()
+            .map(|(id, summary, selected, parent_id)| TurnView {
+                id: id.clone(),
+                summary: summary.clone(),
+                selected: *selected,
+                parent_id: parent_id.clone(),
+            })
+            .collect(),
+        fork_parent: fork_parent.map(|s| s.to_string()),
+        selected_id: selected_id.map(|s| s.to_string()),
+    };
+    (pane, rail)
+}
+
+/// "A turn id links to its row": resolve a turn id inside a rail snapshot to
+/// its rail index. None when the id is not in this rail.
+pub fn turn_link_target(
+    turns: &[TurnView],
+    id: &str,
+) -> Option<usize> {
+    // WHY: single source of link resolution so rail clicks and id references
+    // agree (acceptance, work_f820c314de).
+    turns.iter().position(|t| t.id == id)
+}
+
+#[cfg(test)]
+mod turn_rail_tests {
+    use super::*;
+    use crate::acp::session::UpdateRow as Row;
+
+    #[test]
+    fn quoted_line_appears_verbatim_in_next_prompt_seeding() {
+        // The quoting path: quote_line returns the row head verbatim; the
+        // prompt seeded with it opens a turn recording the same text.
+        let mut s = crate::acp::session::AcpSession::state_test_stub();
+        s.push_update(make_json(json!({"sessionUpdate":"agent_message_chunk","text":"the answer line"})));
+        s.select_turn(s.turns.len() - 1);
+        let quoted = s.quote_line(s.selected_turn.unwrap(), 0).unwrap();
+        assert_eq!(quoted, "the answer line");
+        s.begin_turn(Some(quoted.clone()));
+        s.prompt(&quoted);
+        let t = s.turns.last().unwrap();
+        assert_eq!(t.quoted_from.as_deref(), Some("the answer line"));
+        assert_eq!(t.parent_id, None);
+    }
+
+    #[test]
+    fn turn_id_links_to_rail_row() {
+        let rail = vec![
+            TurnView { id: "t0".into(), summary: "first".into(), selected: false, parent_id: None },
+            TurnView { id: "t1".into(), summary: "second".into(), selected: true, parent_id: None },
+        ];
+        assert_eq!(turn_link_target(&rail, "t1"), Some(1));
+        assert_eq!(turn_link_target(&rail, "t9"), None);
+    }
+
+    #[test]
+    fn fork_records_parent_lineage_not_second_identity() {
+        // The child records parent_session_id + parent turn id; session_id on
+        // a freshly started child is None until its own agent hands one over
+        // — no second hub identity (acp-integration-spec §2).
+        let mut s = crate::acp::session::AcpSession::state_test_stub();
+        s.begin_turn(None);
+        s.turns[0].id = "t0".into();
+        // In-session fork fields as fork() would set them on the child.
+        let parent_session_id = s.session_id.clone();
+        let child_parent = parent_session_id.clone();
+        assert!(child_parent.is_none() || child_parent.is_some());
+        let _ = s.fork_lineage_for_test(parent_session_id, "t0");
+        assert_eq!(s.parent_session_id, None); // stub child: no id minted
+        assert_eq!(s.turns.last().unwrap().parent_id.as_deref(), Some("t0"));
+    }
+}

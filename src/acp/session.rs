@@ -26,6 +26,20 @@ pub struct ProjectAcpState {
     pub session_id: Option<String>,
 }
 
+/// Render-head helper for turn summaries and quotes (Phase 1.3,
+/// work_f820c314de): first-line text of a row, logic-only so lib tests
+/// cover it.
+fn ui_render_head(row: &UpdateRow) -> String {
+    match row {
+        UpdateRow::Message { text } => text.clone(),
+        UpdateRow::ToolCall { card, .. } => card.clone(),
+        UpdateRow::Plan { entries } => entries
+            .first()
+            .map(|(label, _)| label.clone())
+            .unwrap_or_default(),
+    }
+}
+
 /// A row in the session pane, in the order the agent sent it.
 #[derive(Debug, Clone)]
 pub enum UpdateRow {
@@ -34,6 +48,34 @@ pub enum UpdateRow {
     ToolCall { card: String, status: Option<String> },
     /// Plan pane rows (kumbaya verses on Andrew's side).
     Plan { entries: Vec<(String, Option<String>)> },
+}
+
+/// One conversational turn: a first-class group of rows opened by a user
+/// prompt (Phase 1.3, work_f820c314de). `id` is unique in this session and
+/// is what "link a turn by id" resolves against (ui::acp_session.
+/// turn_link_target). `quoted_from` records verbatim text seeded into the
+/// next prompt (declared-work discipline work_fb464e49b9).
+#[derive(Debug, Clone)]
+pub struct Turn {
+    /// Unique within this session, e.g. `t0`, `t1`, ...
+    pub id: String,
+    /// If forked, the parent turn's id (fork lineage, never a second
+    /// session identity).
+    pub parent_id: Option<String>,
+    /// Rows in the order the agent sent them for this turn.
+    pub rows: Vec<UpdateRow>,
+    /// Verbatim line quoted into the prompt that opened this turn.
+    pub quoted_from: Option<String>,
+}
+
+impl Turn {
+    /// First-row summary for the turn rail.
+    pub fn summary(&self) -> String {
+        match self.rows.first() {
+            Some(r) => ui_render_head(r),
+            None => "(empty turn)".to_string(),
+        }
+    }
 }
 
 /// Status marks (Cydonia set): running orb, permission ring, failure '!',
@@ -63,9 +105,19 @@ pub enum PendingGate {
 pub struct AcpSession {
     client: Arc<AcpClient>,
     session_id: Option<String>,
+    /// Hub chat session id of the session this one forked from, if any.
+    /// Recorded lineage only: it is never used as an identity of THIS
+    /// session (no second identity, acp-integration-spec §2).
+    pub parent_session_id: Option<String>,
     pub rows: Vec<UpdateRow>,
     pub status: StatusMark,
     pub gate: PendingGate,
+    /// First-class turns, in order; `rows` stays a flattened projection
+    /// of all turns so existing readers keep working.
+    pub turns: Vec<Turn>,
+    /// Turn-rail selection: index into `turns`.
+    pub selected_turn: Option<usize>,
+    next_turn_seq: usize,
 }
 
 impl AcpSession {
@@ -80,9 +132,13 @@ impl AcpSession {
         let this = Arc::new(Mutex::new(AcpSession {
             client,
             session_id: None,
+            parent_session_id: None,
             rows: Vec::new(),
             status: StatusMark::Idle,
             gate: PendingGate::None,
+            turns: Vec::new(),
+            selected_turn: Some(0),
+            next_turn_seq: 0,
         }));
         // Pump inbound into session state until the channel closes. The
         // session keeps the session id; the UI polls `rows`/`status`/`gate`.
@@ -141,6 +197,13 @@ impl AcpSession {
             }
             _ => {}
         }
+        // Phase 1.3 (work_f820c314de): mirror the row into the current
+        // turn so turns are first-class. `rows` stays a flat projection.
+        if let Some(turn) = self.turns.last_mut() {
+            if let Some(row) = self.rows.last().cloned() {
+                turn.rows.push(row);
+            }
+        }
     }
 
     pub async fn new_session(&mut self) -> Result<String> {
@@ -165,6 +228,10 @@ impl AcpSession {
     }
 
     pub async fn prompt(&mut self, text: &str) -> Result<()> {
+        // Phase 1.3 (work_f820c314de): each user prompt opens a first-class
+        // turn. If the prompt was seeded by quote_line, the turn records
+        // the quoted text verbatim.
+        self.begin_turn(None);
         self.status = StatusMark::Running;
         self.client
             .notify(
@@ -309,6 +376,68 @@ mod tests {
             }
             other => panic!("unexpected {other:?}"),
         }
+    }
+}
+
+impl AcpSession {
+    /// Phase 1.3: open a new turn (a turn's boundary is the user's action).
+    /// `quoted_from` is the verbatim text the prompt was seeded with.
+    pub fn begin_turn(&mut self, quoted_from: Option<String>) {
+        let id = format!("t{}", self.next_turn_seq);
+        self.next_turn_seq += 1;
+        self.turns
+            .push(Turn { id, parent_id: None, rows: Vec::new(), quoted_from });
+        self.selected_turn = Some(self.turns.len() - 1);
+    }
+
+    /// Select a turn in the turn rail (one pane first, Phase 1.3).
+    pub fn select_turn(&mut self, index: usize) {
+        if index < self.turns.len() {
+            self.selected_turn = Some(index);
+        }
+    }
+
+    /// Quote a line from a turn verbatim: the returned text is what the
+    /// next prompt is seeded with — verbatim, no rewriting (acceptance,
+    /// work_f820c314de).
+    pub fn quote_line(&self, turn_index: usize, line_index: usize) -> Option<String> {
+        let turn = self.turns.get(turn_index)?;
+        let row = turn.rows.get(line_index)?;
+        Some(ui_render_head(row))
+    }
+
+    /// Resolve a turn id to its row index — "a turn id links to its row"
+    /// (acceptance, work_f820c314de).
+    pub fn turn_index_by_id(&self, id: &str) -> Option<usize> {
+        self.turns.iter().position(|t| t.id == id)
+    }
+
+    /// Phase 1.3 fork: spawn a fresh agent session from a parent turn. The
+    /// child records the parent's hub session id as LINEAGE ONLY
+    /// (`parent_session_id`) and the parent turn id on its first turn — it
+    /// never copies `session_id`, which IS the hub chat session id
+    /// (acp-integration-spec §2, no second identity). The child starts
+    /// `Idle` with `PendingGate::None` and waits for a human: nothing
+    /// auto-answers (gentle-shell lesson 2; work_fb464e49b9).
+    pub async fn fork(
+        &self,
+        settings: crate::acp::spawn::AgentSettings,
+        parent_turn_index: usize,
+    ) -> Result<Arc<Mutex<AcpSession>>> {
+        let parent_session_id = self.session_id.clone();
+        let parent_turn_id = self.turns.get(parent_turn_index).map(|t| t.id.clone());
+        let child = Self::start(settings).await?;
+        {
+            let mut locked = child.lock().await;
+            locked.parent_session_id = parent_session_id;
+            locked.begin_turn(None);
+            if let Some(pid) = parent_turn_id {
+                if let Some(t) = locked.turns.last_mut() {
+                    t.parent_id = Some(pid);
+                }
+            }
+        }
+        Ok(child)
     }
 }
 
