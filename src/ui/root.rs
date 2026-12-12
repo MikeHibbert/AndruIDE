@@ -4148,8 +4148,11 @@ impl Root {
             Route::Teach => self.render_teach(cx),
             Route::ValleyScene => self.render_valley_scene(cx),
             Route::ValleyItem(id) => self.render_valley_item(&id, cx),
-            Route::MissionJobs => self.mission_jobs_page(cx),
-            Route::Observe(run_id) => self.open_observe(&run_id, cx),
+            Route::MissionJobs => self.mission_jobs_page(cx).into_any_element(),
+            Route::Observe(run_id) => {
+                self.open_observe(run_id);
+                self.observe_page(cx).into_any_element()
+            }
             Route::AndrewChat(key) => self.render_andrew_chat(&key, cx),
             Route::AcpChat => self.render_acp_chat(cx),
             Route::Run => self.render_run(window, cx),

@@ -19,7 +19,7 @@ use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, 
 use super::github::Load;
 use super::kit::{Button, card, spinner};
 use super::root::Root;
-use super::theme::{mono_font, Theme};
+use super::theme::{ActiveTheme, mono_font, Theme};
 use crate::valley::{LiveCapacity, RunHealth, RunSummary, Valley};
 
 /// Stale threshold for the per-job heartbeat badge. Mirrors the strip's own
@@ -46,12 +46,11 @@ pub(super) struct JobRow {
 impl JobRow {
     /// The per-job heartbeat badge — where "Stalled" belongs (Father spec
     /// note (b)): a diagnosis inside the detail page, not a card headline.
-    pub(super) fn badge(&self) -> (&'static str, Theme) {
-        let theme = Theme::default();
+    pub(super) fn badge(&self) -> &'static str {
         match &self.health {
-            None => ("reading", theme),
-            Some(h) if h.stalled => ("Stalled", theme),
-            Some(_) => ("live", theme),
+            None => "reading",
+            Some(h) if h.verdict == "stalled" => "Stalled",
+            Some(_) => "live",
         }
     }
 }
@@ -113,19 +112,19 @@ impl Root {
     /// "X Jobs ->" card).
     pub(super) fn mission_jobs_page(&mut self, cx: &mut Context<Self>) -> Div {
         self.maybe_load_mission_jobs(cx);
-        let theme = Theme::default();
+        let theme = cx.theme();
 
         let body: AnyElement = match self.mission_jobs.clone() {
-            None => div().child(spinner()).into(),
-            Some(Load::Loading) => div().child(spinner()).into(),
+            None => div().child(spinner("jobs-spin", 12., theme.accent)).into_any_element(),
+            Some(Load::Loading) => div().child(spinner("jobs-spin", 12., theme.accent)).into_any_element(),
             Some(Load::Failed(e)) => div()
                 .text_color(theme.danger)
                 .child(SharedString::from(format!("could not read the valley: {e}")))
                 .into(),
-            Some(Load::Ready(_groups)) => self.mission_jobs_lanes(cx).into(),
+            Some(Load::Ready(_groups)) => self.mission_jobs_lanes(cx).into_any_element(),
         };
 
-        card()
+        card(&theme)
             .child(
                 div()
                     .flex()
@@ -143,7 +142,7 @@ impl Root {
 
     /// One lane group per project, one row per running job.
     fn mission_jobs_lanes(&mut self, cx: &mut Context<Self>) -> Div {
-        let theme = Theme::default();
+        let theme = cx.theme();
         let mut lanes = div().flex().flex_col().gap_2();
         if let Some(Load::Ready(groups)) = self.mission_jobs.clone() {
             for (project, rows) in groups {
@@ -158,7 +157,7 @@ impl Root {
                             .child(SharedString::from(project.clone())),
                     );
                 for row in rows {
-                    let (label, _color) = row.badge();
+                    let label = row.badge();
                     let run_id = row.run.id.clone();
                     lane = lane.child(
                         div()
@@ -252,26 +251,26 @@ impl Root {
     /// notes (c) and (d).
     pub(super) fn observe_page(&mut self, cx: &mut Context<Self>) -> Div {
         self.maybe_load_observe(cx);
-        let theme = Theme::default();
+        let theme = cx.theme();
 
         if self.observe_run.is_none() {
-            return card().child(div().text_color(theme.muted).child("no run selected"));
+            return card(&theme).child(div().text_color(theme.muted).child("no run selected"));
         }
 
         let transcript: AnyElement = match self.observe.clone() {
-            None | Some(Load::Loading) => div().child(spinner()).into(),
+            None | Some(Load::Loading) => div().child(spinner("jobs-spin", 12., theme.accent)).into_any_element(),
             Some(Load::Failed(e)) => div()
                 .text_color(theme.danger)
                 .child(SharedString::from(format!("could not read the run: {e}")))
                 .into(),
-            Some(Load::Ready(_detail)) => self.render_transcript(cx).into(),
+            Some(Load::Ready(_detail)) => self.render_transcript(cx).into_any_element(),
         };
 
         // Steer surface: stop + note-to-worker. Both reuse the command bar's
         // existing verbs so there is exactly one stop lever in the app.
         let run_id = self.observe_run.clone().unwrap_or_default();
         let stop_button = Button::new(SharedString::from(format!("stop-{run_id}")), "Stop")
-            .on_click(cx.listener(move |this, _ev, cx| {
+            .on_click(cx.listener(move |this, _ev, _window, cx| {
                 this.run_command(format!("stop {run_id}"), cx);
             }));
         let note_button = Button::new(SharedString::from(format!("note-{run_id}")), "Send note")
@@ -286,7 +285,7 @@ impl Root {
                 }
             }));
 
-        card()
+        card(&theme)
             .child(
                 div()
                     .flex()
@@ -306,7 +305,7 @@ impl Root {
     /// Verses as chat bubbles, newest last, plus the item's progress_log
     /// tail. The run file is already in this shape (spec note (c)).
     fn render_transcript(&mut self, cx: &mut Context<Self>) -> Div {
-        let theme = Theme::default();
+        let theme = cx.theme();
         let mut body = div().flex().flex_col().gap_1();
         if let Some(Load::Ready(detail)) = self.observe.clone() {
             for verse in &detail.verses {
