@@ -380,7 +380,10 @@ impl Root {
                     .flex()
                     .flex_col()
                     .gap(px(4.))
-                    .child(div().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).child("Valley"))
+                    // The nav calls this row the Work Board, and the row named
+                    // Valley is the 3D scene: the page says what it is (UI
+                    // scan 12 Dec 2026, F3).
+                    .child(div().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).child("Work Board"))
                     .child(div().text_size(px(13.)).text_color(theme.text_muted).child("Andrew's work board, read live from his API. How many items wait in each lane, and what his workers hold now."))
                     .when_some(self.valley_view.clone(), |d, base| {
                         // Click the line to leave the network valley again.
