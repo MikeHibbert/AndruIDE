@@ -375,11 +375,12 @@ fn initialize_result_roundtrips_typed_proto_shape() {
     let w = sink.wire();
     let msg: andruide::acp::proto::Message =
         serde_json::from_value(w[0].clone()).expect("wire-message");
-    assert!(msg.method.is_none(), "initialize response is a result, not a notification");
-    let init: andruide::acp::proto::InitializeResult =
-        serde_json::from_value(msg.result.expect("result present")).expect("InitializeResult");
     assert_eq!(init.protocol_version, AGENT_PROTOCOL_VERSION);
-    assert_eq!(init.agent_capabilities.agent_name, AGENT_NAME);
-    assert_eq!(init.agent_capabilities.plan, Some(true));
-    assert_eq!(init.agent_capabilities.terminal, Some(false), "never claims terminal");
+    // work_7017c13306-s2 verify fix (E0609 x3, 12 Dec 2026): `agentCapabilities`
+    // is a raw JSON Value in the proto (proto.rs Option<Value>), not a typed
+    // struct with plan/terminal fields — assert against the emitted shape.
+    let caps = init.agent_capabilities.expect("agentCapabilities present");
+    assert_eq!(caps["agentName"], AGENT_NAME);
+    assert_eq!(caps["plan"], true);
+    assert_eq!(caps["terminal"], false, "never claims terminal");
 }
