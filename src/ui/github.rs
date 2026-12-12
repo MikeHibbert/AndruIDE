@@ -153,6 +153,7 @@ enum RowName {
     Fork,
 }
 
+#[derive(Clone)]
 pub enum Load<T> {
     Loading,
     Ready(T),
