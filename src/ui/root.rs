@@ -546,6 +546,15 @@ pub struct Root {
     /// one run the observe/steer view holds open.
     pub(super) mission_jobs: Option<super::github::Load<super::mission_jobs::JobList>>,
     pub(super) mission_jobs_at: Option<Instant>,
+    // WHY (item work_ab2f988301, §2.2): the mission strip's cost read. One
+    // small GET /cost/current per poll — never a ledger scan, never /work
+    // without lite=1 (13 Nov 2026: 3.98 MB / 14.3 s made the board
+    // unreadable). Its own clock, so a slow cost read never stalls the list.
+    // WHY (work_ab2f988301): CostCurrent lives in crate::valley (the API
+    // client). `super::valley` here is crate::ui::valley, the page module,
+    // which has no such type.
+    pub(super) mission_cost: Option<super::github::Load<crate::valley::CostCurrent>>,
+    pub(super) mission_cost_at: Option<Instant>,
     pub(super) observe_run: Option<String>,
     pub(super) observe: Option<super::github::Load<super::mission_jobs::Observe>>,
     pub(super) observe_at: Option<Instant>,
@@ -929,6 +938,8 @@ impl Root {
             mission_health_at: None,
             mission_jobs: None,
             mission_jobs_at: None,
+            mission_cost: None,
+            mission_cost_at: None,
             observe_run: None,
             observe: None,
             observe_at: None,

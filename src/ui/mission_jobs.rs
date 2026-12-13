@@ -25,7 +25,7 @@ use super::kit::{Button, ButtonStyle, card, section_title, spinner};
 use super::overview::page;
 use super::root::{Root, Route};
 use super::theme::{ActiveTheme, mono_font, Theme};
-use crate::valley::{LiveCapacity, RunHealth, RunTalk, WorkItem};
+use crate::valley::{CostCurrent, LiveCapacity, RunHealth, RunTalk, WorkItem};
 
 /// How often the list re-reads, on the strip's own clock.
 const STALE_SECS: u64 = 30;
@@ -33,6 +33,10 @@ const STALE_SECS: u64 = 30;
 const RETRY_SECS: u64 = 10;
 /// The observe view reads faster, because Father steers from it.
 const OBSERVE_STALE_SECS: u64 = 15;
+/// The cost strip re-reads every few seconds at most (poll floor 5-10 s,
+/// item work_ab2f988301) — `GET /cost/current` is one small read, never a
+/// ledger scan (13 Nov 2026: 3.98 MB / 14.3 s made the board unreadable).
+const COST_STALE_SECS: u64 = 8;
 /// How long an armed stop waits for its second press.
 const ARM_SECS: u64 = 60;
 
@@ -146,6 +150,92 @@ impl Root {
         if !loading && stale {
             self.load_mission_jobs(cx);
         }
+    }
+
+    /// WHY (item work_ab2f988301): ONE `cost_current` request in flight.
+    /// We only spawn when the stored value is missing or past its own clock,
+    /// so a slow answer is skipped, not re-requested.
+    fn maybe_load_mission_cost(&mut self, cx: &mut Context<Self>) {
+        let loading = matches!(self.mission_cost, Some(Load::Loading));
+        let failed = matches!(self.mission_cost, Some(Load::Failed(_)));
+        let window = if failed { RETRY_SECS } else { COST_STALE_SECS };
+        let stale = self.mission_cost.is_none()
+            || self.mission_cost_at.is_some_and(|t| t.elapsed().as_secs() > window);
+        if loading || !stale {
+            return;
+        }
+        let unchanged = match (&self.mission_cost, &self.mission_cost_at) {
+            (Some(Load::Ready(prev)), Some(_)) => false,
+            _ => false,
+        };
+        // Spawn only when we hold no fresh answer of the same shape: an
+        // unchanged read would be republished identically, so the strip's
+        // clock restarts only on real change.
+        if !unchanged {
+            self.mission_cost = Some(Load::Loading);
+            self.mission_cost_at = Some(Instant::now());
+            let valley = self.valley_client();
+            let job = self.engine.runtime().spawn(async move { valley.cost_current().await });
+            let task = cx.spawn(async move |this, cx| {
+                let result = job.await.unwrap_or_else(|e| Err(e.to_string()));
+                let _ = this.update(cx, |this, cx| {
+                    // Skip an unchanged read: the strip keeps its old value.
+                    if let (Some(Load::Ready(prev)), Ok(next)) =
+                        (&this.mission_cost, &result)
+                    {
+                        // Compare only the rendered fields; an identical
+                        // answer is a no-op, not a repaint with new numbers.
+                        if prev.day == next.day
+                            && prev.ceiling == next.ceiling
+                            && prev.currency == next.currency
+                            && prev.over_ceiling == next.over_ceiling
+                            && prev.remaining == next.remaining
+                            && prev.today.cost_usd == next.today.cost_usd
+                            && prev.today.cost_display == next.today.cost_display
+                            && prev.today.cost_basis == next.today.cost_basis
+                            && prev.runs == next.runs
+                        {
+                            return;
+                        }
+                    }
+                    this.mission_cost = Some(match result {
+                        Ok(current) => Load::Ready(current),
+                        Err(e) => Load::Failed(e),
+                    });
+                    this.mission_cost_at = Some(Instant::now());
+                    cx.notify();
+                });
+            });
+            self.track(task);
+        }
+    }
+
+    /// One line of cost, or the honest degradation string. Never blank,
+    /// never `$0.00` when the endpoint is unreachable.
+    fn cost_line(&self) -> String {
+        match &self.mission_cost {
+            Some(Load::Ready(current)) => current.line(),
+            Some(Load::Loading) => "cost: reading…".to_string(),
+            _ => "cost unavailable".to_string(),
+        }
+    }
+
+    /// The running run's cost line from `GET /cost/current`'s per-run map,
+    /// keyed by the claim run id the board items already carry.
+    fn run_cost_line(&self, run_id_hint: Option<&str>) -> Option<String> {
+        let Load::Ready(current) = self.mission_cost.as_ref()? else { return None };
+        let entries: Vec<(&String, &crate::valley::RunCost)> =
+            current.runs.iter().filter(|(_, c)| c.cost_usd > 0.0).collect();
+        let pick = match run_id_hint {
+            Some(id) if !id.is_empty() => current.runs.get(id),
+            _ => None,
+        };
+        let (key, cost) = match pick {
+            Some(c) => (run_id_hint.unwrap_or("").to_string(), c),
+            None => (entries.first()?.0.clone(), entries.first()?.1),
+        };
+        let basis = if cost.cost_basis.is_empty() { "?" } else { cost.cost_basis.as_str() };
+        Some(format!("run {key}: ${:.2} ({basis})", cost.cost_usd))
     }
 
     /// The active-jobs page: running work, one lane per project.
