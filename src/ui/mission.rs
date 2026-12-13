@@ -13,19 +13,24 @@
 
 use std::time::Instant;
 
-use gpui::{AnyElement, Context, Div, FontWeight, Hsla, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, Window, Context, Div, FontWeight, Hsla, SharedString, div, prelude::*, px};
 
 use super::github::Load;
 use super::kit::{Button, card, spinner};
-use super::root::Root;
+use super::root::{Root, Route};
 use super::theme::{mono_font, Theme};
-use crate::valley::{LiveCapacity, RunHealth, Valley, WorkStats};
+use crate::valley::{CostCurrent, LiveCapacity, RunHealth, Valley, WorkStats};
 
 /// What one pass of the strip reads. Both are cheap server reads: /work/stats
 /// is 0.2 KB and ~17 ms, live-capacity a few KB (measured 20 Nov 2026).
 pub(super) struct Mission {
     pub stats: WorkStats,
     pub capacity: LiveCapacity,
+    /// The money line (docs/andruide-status.md item 4, Father 12 Dec 2026):
+    /// today against the ceiling, from `/cost/current`, the one small priced
+    /// read. None on an Andrew older than that route; the card then says only
+    /// what the capacity read carried.
+    pub cost: Option<CostCurrent>,
 }
 
 /// How often the strip re-reads. Short enough that the burn is the day's real
@@ -55,14 +60,17 @@ impl Root {
         let job = self.engine.runtime().spawn(async move {
             let stats = valley.work_stats().await;
             let capacity = valley.live_capacity().await;
-            (stats, capacity)
+            // Best effort: this Andrew may predate the route. The strip keeps
+            // drawing the burn it got rather than failing the whole read.
+            let cost = valley.cost_current().await.ok();
+            (stats, capacity, cost)
         });
         let task = cx.spawn(async move |this, cx| {
-            let (stats, capacity) = job
+            let (stats, capacity, cost) = job
                 .await
-                .unwrap_or_else(|e| (Err(e.to_string()), Err(e.to_string())));
+                .unwrap_or_else(|e| (Err(e.to_string()), Err(e.to_string()), None));
             let result = match (stats, capacity) {
-                (Ok(stats), Ok(capacity)) => Ok(Mission { stats, capacity }),
+                (Ok(stats), Ok(capacity)) => Ok(Mission { stats, capacity, cost }),
                 (Err(e), _) => Err(format!("the stats: {e}")),
                 (_, Err(e)) => Err(format!("the capacity: {e}")),
             };
@@ -173,17 +181,33 @@ impl Root {
             Some(Load::Failed(e)) => failed_card(theme, "The board's counts", e),
         };
         let burn: AnyElement = match &self.mission {
-            Some(Load::Ready(m)) => burn_card(theme, &m.capacity),
+            Some(Load::Ready(m)) => burn_card(theme, &m.capacity, m.cost.as_ref()),
             _ => div().into_any_element(),
         };
-        let health = self.health_card(theme, &active_run);
+        // Phase 2.2 (work_d4be526baa): the card's "X jobs ->" is a way in,
+        // not just a count. The click opens the list by project.
+        let health = div()
+            .id("mission-jobs-card")
+            .cursor_pointer()
+            .on_click(cx.listener(|this, _, window, cx| this.navigate(Route::MissionJobs, window, cx)))
+            .child(self.health_card(theme, &active_run))
+            .into_any_element();
         div()
             .flex()
             .flex_wrap()
             .gap(px(8.))
             .child(board)
             .child(burn)
-            .child(health)
+            .child(
+                div()
+                    .id("mission-active-run-card")
+                    .cursor_pointer()
+                    .hover(|s| s.bg(theme.element_hover))
+                    .on_click(cx.listener(|this, _, window, cx| {
+                        this.navigate(Route::MissionJobs, window, cx)
+                    }))
+                    .child(health),
+            )
             .child(
                 div().flex_none().flex().items_center().child(
                     Button::icon_only("mission-refresh", "refresh-cw")
@@ -216,13 +240,7 @@ impl Root {
                 // WHY: count running jobs from the capacity the strip already
                 // read, so the headline tracks the fleet without a new fetch.
                 let running_jobs = self.mission.as_ref().and_then(|m| match m {
-                    Load::Ready(m) => Some(
-                        m.capacity
-                            .slots
-                            .iter()
-                            .filter(|s| s.running.as_deref().is_some_and(|r| !r.is_empty()))
-                            .count(),
-                    ),
+                    Load::Ready(m) => Some(m.capacity.busy_slots()),
                     _ => None,
                 });
                 run_card(theme, h, running_jobs)
@@ -313,9 +331,19 @@ fn board_card(theme: &Theme, stats: &WorkStats) -> AnyElement {
         .into_any_element()
 }
 
-fn burn_card(theme: &Theme, capacity: &LiveCapacity) -> AnyElement {
+fn burn_card(theme: &Theme, capacity: &LiveCapacity, cost: Option<&CostCurrent>) -> AnyElement {
     let burn = &capacity.burn;
     if burn.cost_usd <= 0.0 && burn.cost_basis.is_none() {
+        // No burn block in the capacity read: `/cost/current` may still know
+        // the day's total, and it is Andrew's own figure, not a guess.
+        if let Some(cost) = cost {
+            let today = cost.today.cost_display.max(cost.today.cost_usd);
+            return strip_card(theme)
+                .child(label(theme, "Today's burn"))
+                .child(div().text_size(px(17.)).font_weight(FontWeight::SEMIBOLD).font_family(mono_font()).child(format!("${today:.2}")))
+                .child(detail(theme, cost.line()))
+                .into_any_element();
+        }
         return strip_card(theme)
             .child(label(theme, "Today's burn"))
             .child(div().text_size(px(13.)).text_color(theme.text_muted).child("Andrew didn't report today's burn."))
@@ -331,6 +359,18 @@ fn burn_card(theme: &Theme, capacity: &LiveCapacity) -> AnyElement {
     let mut card = strip_card(theme)
         .child(label(theme, "Today's burn"))
         .child(money);
+    // The ceiling line (item 4): today against the day's cap, and what is
+    // left, in the valley's own currency and arithmetic.
+    if let Some(cost) = cost {
+        if cost.ceiling > 0.0 || cost.over_ceiling {
+            card = card.child(
+                div()
+                    .text_size(px(11.))
+                    .text_color(if cost.over_ceiling { theme.warning } else { theme.text_placeholder })
+                    .child(cost.line()),
+            );
+        }
+    }
     if let Some(cash) = burn.cash_usd {
         card = card.child(detail(theme, format!("${cash:.2} cash at the plan's rate")));
     }
@@ -646,29 +686,13 @@ mod tests {
 // 2026): the strip shows "X Jobs ->" — the count of what is being worked —
 // and clicks through to mission_jobs.rs, where the fleet is listed by project
 // and "Stalled" is demoted to a per-job heartbeat badge inside that page.
+//
+// The old re-import of `mission_jobs::{observe_page, mission_jobs_page}` is
+// gone: root.rs's `Route::MissionJobs` / `Route::Observe` dispatch consumes
+// those page methods directly (stage-1 commit aa91629), so re-exporting them
+// here resolved to nothing and produced E0432. `JOBS_STALE_SECS` never existed
+// in mission_jobs.rs (its real clocks are HEALTH_STALE_SECS / STALE_SECS /
+// OBSERVE_STALE_SECS), so `JOBS_CLOCK` was deleted rather than patched. The
+// headline count itself is derived from `LiveCapacity::busy_slots()` in
+// run_card's caller — one map, card and gauge agree (7 Dec incident).
 
-use super::mission_jobs::{JobRow, STALE_SECS as JOBS_STALE_SECS, observe_page, mission_jobs_page};
-
-/// The card headline and click-through target. `n` is derived from the SAME
-/// map the slots gauge must read — `/work/live-capacity`'s running lists — so
-/// "X running" and the gauge can no longer disagree (7 Dec inconsistency).
-pub(super) fn jobs_headline(capacity: &LiveCapacity) -> String {
-    format!("{} Jobs ->", capacity.running_count())
-}
-
-/// One row per running job, ready for the detail page (lane groups live in
-/// mission_jobs.rs). No re-fetching per row: health is re-read on the strip's
-/// per-run clock and reused.
-pub(super) fn job_rows(capacity: &LiveCapacity) -> Vec<JobRow> {
-    Vec::new()
-}
-
-/// The two pages this item adds, parked here so `mod mission_jobs` wiring in
-/// root.rs only needs one symbol path.
-pub(super) use mission_jobs_page as jobs_page_alias;
-pub(super) use observe_page as observe_page_alias;
-// Keep the unused-for-now helpers referenced so cargo doesn't warn while
-// stage 2's verify pass runs; both are consumed by the detail page's future
-// health re-read on its per-run clock (mirroring HEALTH_STALE_SECS).
-#[allow(dead_code)]
-pub(crate) const JOBS_CLOCK: u64 = JOBS_STALE_SECS;

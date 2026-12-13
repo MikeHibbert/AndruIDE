@@ -10,7 +10,7 @@ use gpui::{AnyElement, ClickEvent, Context, FontWeight, SharedString, Window, di
 use super::github::Load;
 use super::input::TextInput;
 use super::kit::{self, Button, ButtonStyle, card, section_title, spinner};
-use super::overview::page;
+use super::overview::page_fixed;
 use super::root::Root;
 use super::theme::{ActiveTheme, Theme, mono_font};
 use crate::valley;
@@ -89,6 +89,8 @@ impl Root {
                         Err(e) => Load::Failed(e.to_string()),
                     },
                 );
+                // The freshest words are at the end: land there.
+                this.andrew_talk_scroll.scroll_to_bottom();
                 cx.notify();
             });
         });
@@ -117,12 +119,44 @@ impl Root {
     /// transcript polls live (every 3 s) so Andrew's work streams in; the
     /// cached transcript is dropped at completion so the fresh turn shows.
     fn andrew_chat_send(&mut self, key: String, cx: &mut Context<Root>) {
+        self.andrew_turn(key, None, cx);
+    }
+
+    /// Stops the microphone, and sends what it heard as a spoken turn
+    /// (Father, 12 Dec 2026: "we're going to need to do some stt
+    /// conversion" — his desktop dictation app cannot paste into the window,
+    /// so he talks to AndruIDE instead). Andrew transcribes the `wav_b64`
+    /// himself; anything already typed rides along as the turn's words.
+    fn andrew_mic_toggle(&mut self, key: String, cx: &mut Context<Root>) {
+        if let Some(mic) = self.andrew_mic.take() {
+            match mic.stop() {
+                Ok(wav) => {
+                    use base64::Engine as _;
+                    let b64 = base64::engine::general_purpose::STANDARD.encode(&wav);
+                    self.andrew_turn(key, Some(b64), cx);
+                }
+                Err(e) => self.notify_user(e, true, cx),
+            }
+        } else {
+            match crate::voice::Mic::start() {
+                Ok(mic) => {
+                    self.andrew_mic = Some(mic);
+                    self.notify_user("Listening — press Stop when you have finished talking.", false, cx);
+                }
+                Err(e) => self.notify_user(e, true, cx),
+            }
+        }
+        cx.notify();
+    }
+
+    /// One turn out of the composer: what was typed, what was said, or both.
+    fn andrew_turn(&mut self, key: String, voice: Option<String>, cx: &mut Context<Root>) {
         let text = self
             .andrew_text
             .as_ref()
             .map(|i| i.read(cx).text().trim().to_string())
             .unwrap_or_default();
-        if text.is_empty() {
+        if text.is_empty() && voice.is_none() {
             self.notify_user("Write the message first.", true, cx);
             return;
         }
@@ -135,10 +169,12 @@ impl Root {
         let valley_poll = valley::Valley::from_parts(self.engine.settings().valley.clone());
         let mode_owned = mode.to_string();
         let send_key = key.clone();
-        let job = self
-            .engine
-            .runtime()
-            .spawn(async move { valley.chat_mode(&send_key, &text, &mode_owned, false).await });
+        let job = self.engine.runtime().spawn(async move {
+            match voice {
+                Some(wav) => valley.chat_voice(&send_key, &text, &mode_owned, &wav).await,
+                None => valley.chat_mode(&send_key, &text, &mode_owned, false).await,
+            }
+        });
 
         // The live poller: rides beside the turn, re-reading the session
         // every 3 s and swapping the cached transcript for the fresh one
@@ -156,6 +192,8 @@ impl Root {
             if let Ok(read) = valley_poll.read_session(&poll_key).await {
                 let _ = this.update(cx, |this, cx| {
                     this.andrew_talks.insert(poll_key.clone(), Load::Ready(read));
+                    // Andrew's work streams in at the end: follow it down.
+                    this.andrew_talk_scroll.scroll_to_bottom();
                     cx.notify();
                 });
             }
@@ -535,6 +573,22 @@ impl Root {
                     .min_w(px(0.))
                     .child(input),
             )
+            // The microphone (Father, 12 Dec 2026): pressing it records, and
+            // pressing it again stops and sends the words as sound.
+            .child({
+                let mic_key = picked.clone();
+                let recording = self.andrew_mic.as_ref().map(|m| m.seconds());
+                let label = match recording {
+                    Some(secs) => format!("Stop and send · {secs:.0}s"),
+                    None => "Speak".to_string(),
+                };
+                Button::new("mc-mic", label)
+                    .style(if recording.is_some() { ButtonStyle::Danger } else { ButtonStyle::Ghost })
+                    .tooltip("Talk to Andrew — your voice goes to him as sound, and he writes it down")
+                    .on_click(cx.listener(move |this, _ev: &ClickEvent, _win: &mut Window, cx: &mut Context<Root>| {
+                        this.andrew_mic_toggle(mic_key.clone(), cx);
+                    }))
+            })
             .child(lane)
             .child(
                 Button::new("mc-send", "Send")
@@ -554,8 +608,17 @@ impl Root {
                 )
             });
 
+        // WHY the conversation has a box of its own (Father, 12 Dec 2026:
+        // "it doesnt scroll the chat or the session list"): the page used to
+        // be one whole-page scroll box with a flex_1 body, so the body was
+        // given exactly the window's height. The conversation was taller than
+        // its box, no overflow was reported, the page had nothing to scroll,
+        // and the words ran past the window edge with the composer below it,
+        // out of reach. Now the conversation scrolls inside its own box and
+        // the composer stays put at the bottom, where you can reach it.
         let body = div()
             .flex()
+            .items_start()
             .gap(px(12.))
             .px(px(6.))
             .flex_1()
@@ -563,11 +626,20 @@ impl Root {
             .child(
                 div()
                     .flex_1()
+                    .min_h(px(0.))
                     .min_w(px(0.))
                     .flex()
                     .flex_col()
                     .gap(px(10.))
-                    .child(transcript)
+                    .child(
+                        div()
+                            .id("mc-talk")
+                            .flex_1()
+                            .min_h(px(0.))
+                            .overflow_y_scroll()
+                            .track_scroll(&self.andrew_talk_scroll)
+                            .child(transcript),
+                    )
                     // The task graph rides above the composer: it belongs
                     // to the turn that produced it (Father, 17 Nov 2026:
                     // "1st class control panel and chat agent").
@@ -576,7 +648,7 @@ impl Root {
             )
             .child(list);
 
-        page("andrew-chat-page", &self.page_scroll)
+        page_fixed("andrew-chat-page")
             .child(header)
             .child(body)
             .into_any_element()
@@ -688,16 +760,29 @@ impl Root {
                 }
             }
         }
+        // WHY the scroll sits on the rows and not on the card (Father,
+        // 12 Dec 2026: "it doesnt scroll ... the session list"): a card that
+        // is itself the scroll box had no height to clamp against, so its
+        // rows ran on past the card and nothing scrolled. The rows get their
+        // own ceiling and scroll, as the agent list does, and the title stays
+        // put.
         card(&theme)
             .id("mc-sess-list")
             .flex_none()
             .w(px(320.))
             .p(px(10.))
             .gap(px(6.))
-            .max_h(px(520.))
-            .overflow_y_scroll()
             .child(section_title(theme, "His conversations", None))
-            .children(rows)
+            .child(
+                div()
+                    .id("mc-sess-rows")
+                    .flex()
+                    .flex_col()
+                    .gap(px(6.))
+                    .max_h(px(480.))
+                    .overflow_y_scroll()
+                    .children(rows),
+            )
             .into_any_element()
     }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "andruide"
-version = "0.14.0"
+version = "0.15.0"
 edition = "2024"
 description = "All your machines, one app. For you and your AI agents."
 license = "Apache-2.0"
@@ -38,6 +38,10 @@ tokio = { version = "1", features = ["full"] }
 toml = "1"
 toml_edit = "0.25"
 unicode-segmentation = { version = "1", optional = true }
+# The microphone, for dictating into the chat (src/voice.rs). WHY (Father, 12
+# Dec 2026: his desktop STT app cannot paste into the window): talking straight
+# into AndruIDE takes the clipboard out of the path.
+cpal = { version = "0.15", optional = true }
 # Terminal emulation for embedded agent sessions (Apache-2.0).
 alacritty_terminal = { version = "0.26", optional = true }
 # The desktop view: JPEG frames from machines' agents (both already in GPUI's tree).
@@ -135,7 +139,7 @@ members = [".", "agent", "share-server"]
 default = ["gui"]
 # The native window. Build with `--no-default-features` for a headless CLI + MCP
 # server that needs no GUI libraries (Linux servers, CI, agent boxes).
-gui = ["dep:gpui", "dep:unicode-segmentation", "dep:cocoa", "dep:objc", "dep:block", "dep:raw-window-handle", "dep:alacritty_terminal", "dep:image", "dep:smallvec", "dep:ksni", "dep:zbus", "dep:windows", "dep:tray-icon", "dep:resvg", "dep:x11rb", "dep:wayland-client", "dep:wayland-backend", "dep:wayland-protocols"]
+gui = ["dep:gpui", "dep:unicode-segmentation", "dep:cocoa", "dep:objc", "dep:block", "dep:raw-window-handle", "dep:alacritty_terminal", "dep:image", "dep:smallvec", "dep:ksni", "dep:zbus", "dep:windows", "dep:tray-icon", "dep:resvg", "dep:x11rb", "dep:wayland-client", "dep:wayland-backend", "dep:wayland-protocols", "dep:cpal"]
 
 [profile.release]
 lto = "thin"

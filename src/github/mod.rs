@@ -797,20 +797,101 @@ impl Client {
         }
     }
 
+    /// Approves a pull request, or asks for changes on it (a GitHub review).
+    ///
+    /// WHY (docs/andruide-status.md item 2, Father 12 Dec 2026: "I need to be
+    /// able to manage andrew full with andruide so if we're missing anything
+    /// that would prevent that in its absence"): before this, the app could
+    /// show a pull request's diff and reviews but could not answer as the
+    /// reviewer, so landing Andrew's work always meant leaving the app.
+    pub async fn review_pull(
+        &self,
+        settings: &GitHubSettings,
+        repo: &str,
+        number: u64,
+        event: &str,
+        body: &str,
+    ) -> Result<(), String> {
+        let event = match event {
+            "APPROVE" | "REQUEST_CHANGES" | "COMMENT" => event,
+            other => return Err(format!("\"{other}\" isn't a review GitHub takes.")),
+        };
+        self.configure(settings);
+        let path = format!("/repos/{repo}/pulls/{number}/reviews");
+        let body = serde_json::json!({ "event": event, "body": body });
+        self.send_with(reqwest::Method::POST, &path, Some(body))
+            .await
+            .map(|_| ())
+            .map_err(|e| {
+                let doing = format!("Reviewing {repo}#{number}");
+                with_hint(explain_doing(ScopeKind::Repo, repo, &e, &data_token_source(self), &doing))
+            })
+    }
+
+    /// Merges a pull request: `PUT /repos/{repo}/pulls/{n}/merge`.
+    ///
+    /// WHY a separate call with no default (docs/andruide-status.md item 2,
+    /// §2.3 "merge is always Father's explicit click"): the app shows the
+    /// button, the person presses it, and GitHub's own answer is what comes
+    /// back — a conflict or a failing check is reported, never assumed away.
+    pub async fn merge_pull(
+        &self,
+        settings: &GitHubSettings,
+        repo: &str,
+        number: u64,
+        method: &str,
+    ) -> Result<String, String> {
+        let method = match method.trim() {
+            "" | "squash" => "squash",
+            "merge" => "merge",
+            "rebase" => "rebase",
+            other => return Err(format!("\"{other}\" isn't a merge GitHub takes.")),
+        };
+        #[derive(Deserialize)]
+        struct Out {
+            #[serde(default)]
+            merged: bool,
+            #[serde(default)]
+            message: String,
+        }
+        self.configure(settings);
+        let path = format!("/repos/{repo}/pulls/{number}/merge");
+        let body = serde_json::json!({ "merge_method": method });
+        let answer = self.send_with(reqwest::Method::PUT, &path, Some(body)).await.map_err(|e| {
+            let doing = format!("Merging {repo}#{number}");
+            with_hint(explain_doing(ScopeKind::Repo, repo, &e, &data_token_source(self), &doing))
+        })?;
+        let out: Out = serde_json::from_slice(&answer).map_err(|e| format!("GitHub's merge answer isn't the shape we expect: {e}"))?;
+        if !out.merged {
+            return Err(if out.message.trim().is_empty() { "GitHub did not merge it.".into() } else { out.message });
+        }
+        Ok(if out.message.trim().is_empty() { format!("Merged {repo}#{number}.") } else { out.message })
+    }
+
     /// An uncached request; retries once with a fresh token on 401.
     async fn send(&self, method: reqwest::Method, path: &str) -> Result<Vec<u8>, ApiError> {
+        self.send_with(method, path, None).await
+    }
+
+    /// As `send`, with a JSON body for a write (a review, a merge) and the
+    /// same one-shot retry with a fresh token on 401.
+    async fn send_with(&self, method: reqwest::Method, path: &str, body: Option<serde_json::Value>) -> Result<Vec<u8>, ApiError> {
         let url = self.url(path);
         for attempt in 0..2 {
             let Some(token) = self.token().await else {
                 return Err(ApiError { status: None, message: "No GitHub token".into() });
             };
-            let resp = self
+            let mut req = self
                 .http
                 .request(method.clone(), &url)
                 .header(AUTHORIZATION, format!("Bearer {}", token.value))
                 .header(ACCEPT, "application/vnd.github+json")
                 .header("X-GitHub-Api-Version", "2022-11-28")
-                .header(USER_AGENT, concat!("andruide/", env!("CARGO_PKG_VERSION")))
+                .header(USER_AGENT, concat!("andruide/", env!("CARGO_PKG_VERSION")));
+            if let Some(body) = &body {
+                req = req.json(body);
+            }
+            let resp = req
                 .send()
                 .await
                 .map_err(|e| ApiError { status: None, message: format!("Couldn't reach GitHub: {}", root_cause(&e)) })?;

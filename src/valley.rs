@@ -461,13 +461,47 @@ impl Valley {
         mode: &str,
         interrupt: bool,
     ) -> Result<ChatOut, String> {
+        self.post_chat(ChatIn {
+            session_id: session_id.to_string(),
+            message: message.to_string(),
+            mode: mode.to_string(),
+            interrupt,
+            wav_b64: String::new(),
+        })
+        .await
+    }
+
+    /// A spoken turn: the same /chat, carrying the recording instead of typed
+    /// words. WHY (Father, 12 Dec 2026: "we're going to need to do some stt
+    /// conversion" — his desktop STT app cannot paste into the window):
+    /// Andrew transcribes `wav_b64` himself, so the words never travel through
+    /// this computer's clipboard.
+    pub async fn chat_voice(
+        &self,
+        session_id: &str,
+        message: &str,
+        mode: &str,
+        wav_b64: &str,
+    ) -> Result<ChatOut, String> {
+        self.post_chat(ChatIn {
+            session_id: session_id.to_string(),
+            message: message.to_string(),
+            mode: mode.to_string(),
+            interrupt: false,
+            wav_b64: wav_b64.to_string(),
+        })
+        .await
+    }
+
+    /// One chat turn on the wire, whichever lane built it.
+    async fn post_chat(&self, body: ChatIn) -> Result<ChatOut, String> {
         if !self.configured() {
             return Err("The valley isn't configured — set it in Settings → Valley.".into());
         }
-        let body = ChatIn { session_id: session_id.to_string(), message: message.to_string(), mode: mode.to_string(), interrupt };
+        let request = body;
         let mut url = self.url_for("/chat");
         let mut resp = self
-            .auth(self.http.post(&url).json(&body))
+            .auth(self.http.post(&url).json(&request))
             .send()
             .await
             .map_err(|e| format!("Couldn't reach Andrew at {url}: {e}"))?;
@@ -475,7 +509,7 @@ impl Valley {
             let _ = self.prefix.set("/api".to_string());
             url = self.url_for("/chat");
             resp = self
-                .auth(self.http.post(&url).json(&body))
+                .auth(self.http.post(&url).json(&request))
                 .send()
                 .await
                 .map_err(|e| format!("Couldn't reach Andrew at {url}: {e}"))?;
@@ -845,6 +879,24 @@ impl Valley {
             .map_err(|e| format!("The lessons aren't the shape we expect: {e}"))
     }
 
+
+    /// Kindling eval rounds: per-target probe records from the last
+    /// evaluate_member run (Phase 2.5, work_df974e5cb2 - the coach view reads
+    /// eval reports, never intuition). The valley may not expose this yet; the
+    /// caller renders that gap honestly instead of inventing data.
+    pub async fn kindling_evals(&self) -> Result<Vec<KindlingEval>, String> {
+        if !self.configured() {
+            return Err("The valley isn't configured — set it in Settings › Valley.".into());
+        }
+        let resp = self
+            .get("/kindling/evals")
+            .await
+            .map_err(|e| format!("The kindling eval rounds: {e}"))?;
+        resp.json::<Vec<KindlingEval>>()
+            .await
+            .map_err(|e| format!("The kindling eval rounds aren't the shape we expect: {e}"))
+    }
+
     /// One run's conversation: every verse with what the camper said and
     /// did on the job (the item page's third level).
     pub async fn talk(&self, run_id: &str) -> Result<RunTalk, String> {
@@ -1038,17 +1090,42 @@ impl Valley {
     }
 
     /// One conversation's transcript: Andrew's turns and Dad's.
+    ///
+    /// WHY a 404 is not an error here (Father, 12 Dec 2026: "cant chat with
+    /// andrew-1"): AndruIDE names its own conversation
+    /// (`chat:andruide-machine-<machine>`), so the first visit asks about an
+    /// id Andrew has never heard of. His GET /sessions/{id} then answers 404
+    /// `{"detail":"Session not found"}` (probed live 12 Dec 2026, while
+    /// POST /api/chat on the same id answered 200 and made the session). The
+    /// page showed that as a red failure where a brand-new conversation
+    /// belongs. An empty transcript lets the composer open it with its first
+    /// turn, which is the turn that creates it.
     pub async fn read_session(&self, id: &str) -> Result<SessionRead, String> {
         if !self.configured() {
             return Err("The valley isn't configured — set it in Settings › Valley.".into());
         }
-        let resp = self
-            .get(&format!("/sessions/{}", id.replace(' ', "%20")))
+        let path = format!("/sessions/{}", id.replace(' ', "%20"));
+        let mut url = self.url_for(&path);
+        let mut resp = self
+            .auth(self.http.get(&url))
+            .send()
+            .await
+            .map_err(|e| format!("Couldn't reach the valley at {url}: {e}"))?;
+        if self.can_learn() && Self::looks_like_html(&resp) {
+            let _ = self.prefix.set("/api".to_string());
+            url = self.url_for(&path);
+            resp = self
+                .auth(self.http.get(&url))
+                .send()
+                .await
+                .map_err(|e| format!("Couldn't reach the valley at {url}: {e}"))?;
+        }
+        let status = resp.status();
+        let body = resp
+            .text()
             .await
             .map_err(|e| format!("The conversation: {e}"))?;
-        resp.json::<SessionRead>()
-            .await
-            .map_err(|e| format!("The transcript isn't the shape we expect: {e}"))
+        session_from(id, status, &body)
     }
 
     /// Andrew's one-place settings (GET /api/settings; Andrew redacts the
@@ -1102,6 +1179,226 @@ impl Valley {
         resp.json::<serde_json::Value>()
             .await
             .map_err(|e| format!("The save answer isn't the shape we expect: {e}"))
+    }
+
+    // --- The controls and the money line (docs/andruide-status.md items 3 and
+    // 4; Father, 12 Dec 2026: "I need to be able to manage andrew full with
+    // andruide"). WHY these are reads and writes of Andrew's own levers: each
+    // one already exists as GET+PUT and applies at runtime with no restart
+    // (Levers work_aef6efeb9d), so the app keeps no copy of a lever. It reads
+    // the live value, writes, and reads the readback back.
+
+    /// One request with an optional JSON body, with the same nginx-prefix
+    /// self-heal every write above does.
+    async fn json_call(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<serde_json::Value>,
+    ) -> Result<reqwest::Response, String> {
+        let build = |url: &str| {
+            let mut req = self.auth(self.http.request(method.clone(), url));
+            if let Some(body) = &body {
+                req = req.json(body);
+            }
+            req
+        };
+        let mut url = self.url_for(path);
+        let mut resp = build(&url)
+            .send()
+            .await
+            .map_err(|e| format!("Couldn't reach the valley at {url}: {e}"))?;
+        if self.can_learn() && Self::looks_like_html(&resp) {
+            let _ = self.prefix.set("/api".to_string());
+            url = self.url_for(path);
+            resp = build(&url)
+                .send()
+                .await
+                .map_err(|e| format!("Couldn't reach the valley at {url}: {e}"))?;
+        }
+        resp.error_for_status()
+            .map_err(|e| format!("The valley answered {e}"))
+    }
+
+    /// The global work-queue ceiling (`GET /work/pool`).
+    pub async fn pool(&self) -> Result<PoolState, String> {
+        if !self.configured() {
+            return Err("The valley isn't configured - set it in Settings > Valley.".into());
+        }
+        let resp = self.get("/work/pool").await.map_err(|e| format!("The pool: {e}"))?;
+        resp.json::<PoolState>()
+            .await
+            .map_err(|e| format!("The pool isn't the shape we expect: {e}"))
+    }
+
+    /// Sets the pool ceiling (`PUT /work/pool`), then reads it back. Andrew
+    /// takes 1 to 64; the page checks that first so its message is its own.
+    pub async fn set_pool(&self, pool_size: i64) -> Result<PoolState, String> {
+        if !self.configured() {
+            return Err("The valley isn't configured - set it in Settings > Valley.".into());
+        }
+        let body = serde_json::json!({ "pool_size": pool_size, "by": "andruide" });
+        self.json_call(reqwest::Method::PUT, "/work/pool", Some(body))
+            .await
+            .map_err(|e| format!("The pool save failed: {e}"))?;
+        self.pool().await
+    }
+
+    /// The scheduler dispatch ceiling (`GET /work/queue-ceiling`).
+    pub async fn queue_ceiling(&self) -> Result<QueueCeiling, String> {
+        if !self.configured() {
+            return Err("The valley isn't configured - set it in Settings > Valley.".into());
+        }
+        let resp = self
+            .get("/work/queue-ceiling")
+            .await
+            .map_err(|e| format!("The dispatch ceiling: {e}"))?;
+        resp.json::<QueueCeiling>()
+            .await
+            .map_err(|e| format!("The dispatch ceiling isn't the shape we expect: {e}"))
+    }
+
+    /// Sets the dispatch ceiling (`PUT /work/queue-ceiling`), then reads it back.
+    pub async fn set_queue_ceiling(&self, ceiling: i64) -> Result<QueueCeiling, String> {
+        if !self.configured() {
+            return Err("The valley isn't configured - set it in Settings > Valley.".into());
+        }
+        let body = serde_json::json!({ "ceiling": ceiling, "by": "andruide" });
+        self.json_call(reqwest::Method::PUT, "/work/queue-ceiling", Some(body))
+            .await
+            .map_err(|e| format!("The dispatch ceiling save failed: {e}"))?;
+        self.queue_ceiling().await
+    }
+
+    /// The daily spend ceiling and the currency it is kept in
+    /// (`GET /work/daily-ceiling`).
+    pub async fn daily_ceiling(&self) -> Result<DailyCeiling, String> {
+        if !self.configured() {
+            return Err("The valley isn't configured - set it in Settings > Valley.".into());
+        }
+        let resp = self
+            .get("/work/daily-ceiling")
+            .await
+            .map_err(|e| format!("The daily ceiling: {e}"))?;
+        resp.json::<DailyCeiling>()
+            .await
+            .map_err(|e| format!("The daily ceiling isn't the shape we expect: {e}"))
+    }
+
+    /// Sets the daily spend ceiling (`PUT /work/daily-ceiling`), then reads it
+    /// back. 0 turns the gate off, which is Andrew's own rule, not this app's.
+    pub async fn set_daily_ceiling(&self, ceiling: f64) -> Result<DailyCeiling, String> {
+        if !self.configured() {
+            return Err("The valley isn't configured - set it in Settings > Valley.".into());
+        }
+        let body = serde_json::json!({ "ceiling": ceiling, "by": "andruide" });
+        self.json_call(reqwest::Method::PUT, "/work/daily-ceiling", Some(body))
+            .await
+            .map_err(|e| format!("The daily ceiling save failed: {e}"))?;
+        self.daily_ceiling().await
+    }
+
+    /// Today's money in one small read (`GET /cost/current`, merged as
+    /// `andrew/cost_current.py`): today's total, the ceiling and what is left,
+    /// and each run's dollars. Never a ledger scan, so it is safe on a poll.
+    pub async fn cost_current(&self) -> Result<CostCurrent, String> {
+        if !self.configured() {
+            return Err("The valley isn't configured - set it in Settings > Valley.".into());
+        }
+        let resp = self
+            .get("/cost/current")
+            .await
+            .map_err(|e| format!("The cost read: {e}"))?;
+        resp.json::<CostCurrent>()
+            .await
+            .map_err(|e| format!("The cost read isn't the shape we expect: {e}"))
+    }
+}
+
+// --- The controls page's shapes (GET/PUT /work/pool, /work/queue-ceiling,
+// /work/daily-ceiling) and the money line's (GET /cost/current). Every field
+// is defaulted, so an Andrew older or newer than this app still parses and a
+// block he could not read shows as absent rather than failing the page.
+
+/// `GET /work/pool`: the global work-queue ceiling and where it came from
+/// (`override` after a save, else the configured or default source).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct PoolState {
+    #[serde(default)]
+    pub pool_size: i64,
+    #[serde(default)]
+    pub source: String,
+}
+
+/// `GET /work/queue-ceiling`: the scheduler's dispatch ceiling.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct QueueCeiling {
+    #[serde(default)]
+    pub work_queue_ceiling: i64,
+}
+
+/// `GET /work/daily-ceiling`: the daily spend gate and its currency.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct DailyCeiling {
+    #[serde(default)]
+    pub ceiling: f64,
+    #[serde(default)]
+    pub currency: String,
+    #[serde(default)]
+    pub usd_to_gbp_rate: f64,
+}
+
+/// `GET /cost/current`: today's money, the ceiling, and each run's dollars.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct CostCurrent {
+    #[serde(default)]
+    pub day: Option<String>,
+    #[serde(default)]
+    pub ceiling: f64,
+    #[serde(default)]
+    pub currency: String,
+    #[serde(default)]
+    pub over_ceiling: bool,
+    #[serde(default)]
+    pub remaining: Option<f64>,
+    #[serde(default)]
+    pub today: CostToday,
+}
+
+/// Today's block inside `GET /cost/current`.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct CostToday {
+    /// What the day was charged, in USD.
+    #[serde(default)]
+    pub cost_usd: f64,
+    /// The same money in the currency the ceiling is kept in.
+    #[serde(default)]
+    pub cost_display: f64,
+    /// Where the figure came from (`provider_usage_api`, `rate_table`, ...).
+    #[serde(default)]
+    pub cost_basis: String,
+    #[serde(default)]
+    pub calls: i64,
+    #[serde(default)]
+    pub total_tokens: i64,
+    /// Calls Andrew could not price. Counted, never shown as $0.00.
+    #[serde(default)]
+    pub unpriced_calls: i64,
+}
+
+impl CostCurrent {
+    /// The line the controls page shows: today against the ceiling, in words.
+    /// An off ceiling says so instead of a fake headroom.
+    pub fn line(&self) -> String {
+        let currency = if self.currency.is_empty() { "USD".to_string() } else { self.currency.clone() };
+        let today = if self.today.cost_display > 0.0 { self.today.cost_display } else { self.today.cost_usd };
+        if self.ceiling <= 0.0 {
+            return format!("${today:.2} today, no ceiling set");
+        }
+        match self.remaining {
+            Some(left) => format!("${today:.2} of ${:.2} {currency} today · ${left:.2} left", self.ceiling),
+            None => format!("${today:.2} of ${:.2} {currency} today", self.ceiling),
+        }
     }
 }
 
@@ -1203,6 +1500,26 @@ pub struct SessionRead {
     pub messages: Vec<SessionTurn>,
 }
 
+/// What a transcript read means. A 404 is a conversation Andrew has not
+/// heard of yet — AndruIDE names its own sessions, so that is the normal
+/// first visit, not a fault (live probe 12 Dec 2026: GET
+/// /api/sessions/chat:andruide-machine-<name> → 404 "Session not found"
+/// until the first turn lands).
+fn session_from(
+    id: &str,
+    status: reqwest::StatusCode,
+    body: &str,
+) -> Result<SessionRead, String> {
+    if status == reqwest::StatusCode::NOT_FOUND {
+        return Ok(SessionRead { session_id: id.to_string(), messages: Vec::new() });
+    }
+    if !status.is_success() {
+        return Err(format!("The conversation: The valley answered HTTP status {status}"));
+    }
+    serde_json::from_str::<SessionRead>(body)
+        .map_err(|e| format!("The transcript isn't the shape we expect: {e}"))
+}
+
 /// The body of a chat turn.
 #[derive(serde::Serialize)]
 pub struct ChatIn {
@@ -1214,6 +1531,12 @@ pub struct ChatIn {
     /// field doesn't even go on the wire there.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub interrupt: bool,
+    /// What Father said, as a base64 WAV (Father, 12 Dec 2026). Andrew's chat
+    /// already transcribes this field — the web UI's mic rides the same one —
+    /// so dictation in AndruIDE needs no new endpoint on his side. Empty on a
+    /// typed turn, so it doesn't even go on the wire there.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub wav_b64: String,
 }
 
 /// How many runs want a person right now (a checkpoint holds them).
@@ -1316,6 +1639,26 @@ pub struct StartedRun {
     pub kumbaya: String,
     #[serde(default)]
     pub status: String,
+}
+
+
+/// One target's record from a kindling/member eval round (kindling_eval
+/// runner). Shape mirrors the eval record the hub's run_kindling_eval returns;
+/// fields the hub omits arrive empty rather than failing the whole round.
+#[derive(Clone, Debug, Serialize, Deserialize, Default)]
+pub struct KindlingEval {
+    #[serde(default)]
+    pub target: String,
+    #[serde(default)]
+    pub round: String,
+    #[serde(default, rename = "overall")]
+    pub overall: Option<f64>,
+    #[serde(default)]
+    pub passing: Vec<String>,
+    #[serde(default)]
+    pub failing: Vec<String>,
+    #[serde(default)]
+    pub error: String,
 }
 
 /// One lesson from Andrew's store (`GET /lessons`): what his prompt injects.
@@ -2307,6 +2650,29 @@ mod tests {
         assert_eq!(read.messages[1].role, "assistant");
         assert!(read.messages[1].content.contains("waiting on you"));
         assert!(read.messages[1].timestamp.is_some(), "the timestamp rides along");
+    }
+
+    #[test]
+    fn a_new_conversation_reads_as_empty_not_as_a_failure() {
+        // The live answer for a session AndruIDE has not opened yet.
+        let read = session_from(
+            "chat:andruide-machine-desktop-pivu886",
+            reqwest::StatusCode::NOT_FOUND,
+            r##"{"detail":"Session not found"}"##,
+        )
+        .expect("a 404 is a new conversation, not an error");
+        assert_eq!(read.session_id, "chat:andruide-machine-desktop-pivu886");
+        assert!(read.messages.is_empty(), "no words yet");
+    }
+
+    #[test]
+    fn a_real_transcript_still_lands_and_a_real_fault_still_shows() {
+        let read = session_from("chat:andruide-machine-beelink", reqwest::StatusCode::OK, TRANSCRIPT_FIXTURE)
+            .expect("the live shape parses");
+        assert_eq!(read.messages.len(), 2);
+        let fault = session_from("x", reqwest::StatusCode::INTERNAL_SERVER_ERROR, "boom")
+            .expect_err("a 500 is still a fault");
+        assert!(fault.contains("500"), "the status rides in the message: {fault}");
     }
 }
 

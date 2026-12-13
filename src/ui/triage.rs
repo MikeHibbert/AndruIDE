@@ -267,6 +267,11 @@ impl Root {
                 .child(chip(&theme, "to acknowledge", rescue, theme.text_muted)),
         );
 
+        // Phase 2.4 (work_2313783ea2): the unified console. It draws the
+        // three lanes this page already reads as ONE ranked list, above the
+        // kind-by-kind groups that follow.
+        body = body.child(self.console_section(&rows, &theme, cx));
+
         if let Some((text, error, at)) = &self.triage_note {
             if at.elapsed().as_secs() < NOTE_SECS {
                 body = body.child(
@@ -382,6 +387,128 @@ impl Root {
             }
         }
         body.into_any_element()
+    }
+
+    /// Phase 2.4 (work_2313783ea2): one list built from the three lanes this
+    /// page already reads - the failures, the wake requests (its rescue
+    /// reports) and the verdicts it has asked for - merged and ranked by
+    /// `triage_console::merge_triage_rows`. The ordering is the console's own
+    /// rule: urgency band, then recurrence, then lane. The no-shame framing
+    /// rides the header from `triage_console::console_header`.
+    fn console_section(&self, rows: &[TriageRow], theme: &Theme, cx: &mut Context<Self>) -> AnyElement {
+        use super::triage_console::{self, LaneEvent, TriageLane, Urgency};
+
+        let mut failures = Vec::new();
+        let mut wakes = Vec::new();
+        for row in rows {
+            match row {
+                TriageRow::Failed { item_id, title, claim, .. } => {
+                    let mut event = LaneEvent::new(TriageLane::Failure, item_id.clone(), title.clone());
+                    if let Some(claim) = claim {
+                        event = event.run(claim.clone());
+                    }
+                    failures.push(event);
+                }
+                TriageRow::Rescue { wake_id, item_id, proposal } => {
+                    // A wake points at the item when it names one: that is
+                    // where its evidence lives.
+                    let subject = if item_id.is_empty() { wake_id.clone() } else { item_id.clone() };
+                    wakes.push(LaneEvent::new(TriageLane::WakeRequest, subject, proposal.clone()));
+                }
+                _ => {}
+            }
+        }
+        // The verdict lane is what the page has already asked the valley for
+        // (the Why button). Nothing is fetched here that was not asked for.
+        let mut verdicts = Vec::new();
+        for (run_id, (load, _)) in &self.triage_health {
+            if let Load::Ready(health) = load {
+                let summary = format!(
+                    "{} · {}/{} verses · ${:.4}",
+                    health.verdict, health.verses_done, health.verses_total, health.usage.cost_usd
+                );
+                verdicts.push(LaneEvent::new(TriageLane::Verdict, run_id.clone(), summary).run(run_id.clone()));
+            }
+        }
+
+        let merged = triage_console::merge_triage_rows(failures, wakes, verdicts);
+        let mut card = card(theme).p(px(14.)).flex_col().gap(px(5.)).child(
+            div()
+                .text_size(px(13.))
+                .font_weight(FontWeight::MEDIUM)
+                .child("The console — three lanes, one list"),
+        );
+        for line in triage_console::console_header().split('\n') {
+            card = card.child(detail(theme, line.to_string()));
+        }
+        if merged.is_empty() {
+            return card
+                .child(detail(theme, "No lane has an event yet: no failure, no wake request, and no verdict read."))
+                .into_any_element();
+        }
+        for row in merged {
+            let (color, urgency) = match row.urgency {
+                Urgency::Now => (theme.error, "now"),
+                Urgency::Soon => (theme.warning, "soon"),
+                Urgency::Review => (theme.text_muted, "review"),
+            };
+            let mut line = div()
+                .flex()
+                .flex_wrap()
+                .items_center()
+                .gap(px(8.))
+                .child(
+                    div()
+                        .px(px(6.))
+                        .h(px(20.))
+                        .flex()
+                        .items_center()
+                        .rounded(kit::corner(6.))
+                        .bg(theme.element)
+                        .text_size(px(11.))
+                        .font_family(mono_font())
+                        .text_color(color)
+                        .child(row.lane.label().to_string()),
+                )
+                .child(
+                    div()
+                        .text_size(px(11.5))
+                        .font_family(mono_font())
+                        .text_color(theme.text_placeholder)
+                        .child(row.subject_id.clone()),
+                )
+                .child(div().text_size(px(12.5)).child(row.summary.clone()))
+                .child(div().text_size(px(10.5)).text_color(color).child(urgency));
+            // The row's transcript link, as the console model builds it.
+            if let Some(link) = triage_console::transcript_link(&row) {
+                line = line.child(
+                    div()
+                        .text_size(px(10.5))
+                        .font_family(mono_font())
+                        .text_color(theme.text_placeholder)
+                        .child(link),
+                );
+            }
+            if let Some(run) = row.transcript_key.clone() {
+                line = line.child(
+                    Button::new(SharedString::from(format!("console-why-{run}")), "Why")
+                        .style(ButtonStyle::Ghost)
+                        .on_click(cx.listener(move |this, _, _, cx| this.triage_why(run.clone(), cx))),
+                );
+            }
+            if row.subject_id.starts_with("work_") {
+                let item = row.subject_id.clone();
+                line = line.child(
+                    Button::new(SharedString::from(format!("console-open-{item}")), "Open")
+                        .style(ButtonStyle::Ghost)
+                        .on_click(cx.listener(move |this, _, window, cx| {
+                            this.navigate(Route::ValleyItem(item.clone()), window, cx)
+                        })),
+                );
+            }
+            card = card.child(line);
+        }
+        card.into_any_element()
     }
 
     fn render_triage_row(&mut self, row: &TriageRow, theme: &Theme, cx: &mut Context<Self>) -> AnyElement {

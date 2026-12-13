@@ -3697,6 +3697,72 @@ pub async fn github_item(engine: &Arc<Engine>, req: ItemRequest) -> ApiResult<hu
     engine.github().detail(&settings, &repo, number).await.map_err(github_error)
 }
 
+/// The landing desk's two writes (docs/andruide-status.md item 2, Father 12 Dec
+/// 2026). WHY both answer with the item as GitHub has it now: the page draws
+/// the new review list or the closed state from one read, so the screen can
+/// never show a merge the server did not accept.
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReviewRequest {
+    /// `owner/name#123`, or the pull request's URL.
+    pub reference: String,
+    /// "APPROVE", "REQUEST_CHANGES" or "COMMENT".
+    pub event: String,
+    #[serde(default)]
+    pub body: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MergeRequest {
+    /// `owner/name#123`, or the pull request's URL.
+    pub reference: String,
+    /// "squash" (the default), "merge" or "rebase".
+    #[serde(default)]
+    pub method: String,
+}
+
+#[derive(Debug, Serialize)]
+pub struct LandOut {
+    /// What GitHub said, in its own words where it gave any.
+    pub note: String,
+    pub detail: hub::Detail,
+}
+
+/// Answers a pull request: approve, ask for changes, or comment on it.
+pub async fn github_review(engine: &Arc<Engine>, req: ReviewRequest) -> ApiResult<LandOut> {
+    let (repo, number) = hub::issue_ref(&req.reference).ok_or_else(|| {
+        ApiError::invalid(format!("\"{}\" isn't an issue or pull request; use its URL or owner/name#123.", req.reference))
+    })?;
+    if engine.is_demo() {
+        return Err(ApiError::invalid("The demo doesn't review pull requests."));
+    }
+    let settings = engine.settings().github;
+    engine.github().review_pull(&settings, &repo, number, &req.event, &req.body).await.map_err(github_error)?;
+    let detail = engine.github().detail(&settings, &repo, number).await.map_err(github_error)?;
+    let note = match req.event.as_str() {
+        "APPROVE" => format!("Approved {repo}#{number}."),
+        "REQUEST_CHANGES" => format!("Asked for changes on {repo}#{number}."),
+        _ => format!("Commented on {repo}#{number}."),
+    };
+    Ok(LandOut { note, detail })
+}
+
+/// Merges a pull request. Nothing calls this by itself: the page arms the
+/// button first, so one press can never land a branch.
+pub async fn github_merge(engine: &Arc<Engine>, req: MergeRequest) -> ApiResult<LandOut> {
+    let (repo, number) = hub::issue_ref(&req.reference).ok_or_else(|| {
+        ApiError::invalid(format!("\"{}\" isn't an issue or pull request; use its URL or owner/name#123.", req.reference))
+    })?;
+    if engine.is_demo() {
+        return Err(ApiError::invalid("The demo doesn't merge pull requests."));
+    }
+    let settings = engine.settings().github;
+    let note = engine.github().merge_pull(&settings, &repo, number, &req.method).await.map_err(github_error)?;
+    let detail = engine.github().detail(&settings, &repo, number).await.map_err(github_error)?;
+    Ok(LandOut { note, detail })
+}
+
 #[derive(Debug, Serialize)]
 pub struct GitSetupOut {
     pub machine_id: String,

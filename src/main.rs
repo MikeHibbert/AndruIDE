@@ -25,6 +25,8 @@ mod update;
 mod ui;
 mod util;
 mod valley;
+#[cfg(feature = "gui")]
+mod voice;
 
 use std::io::IsTerminal;
 use std::path::PathBuf;

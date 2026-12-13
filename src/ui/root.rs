@@ -299,6 +299,15 @@ pub enum Route {
     /// runs, claims the board outlived, failures worth another go
     /// (mission-control step 5).
     Triage,
+    /// The running jobs, listed by project (Phase 2.2, work_d4be526baa): the
+    /// page the mission strip's "X jobs ->" card clicks through to.
+    MissionJobs,
+    /// One running job, observed and steered (Phase 2.2): the run id.
+    Observe(String),
+    /// Andrew's controls (docs/andruide-status.md item 3, Father 12 Dec 2026):
+    /// his pool, dispatch and spend ceilings, the core restart and today's
+    /// money, in one page. WHY: managing him should not need another window.
+    Controls,
     /// Steer his beliefs, not just his queue (Father, 21 Nov 2026): point at a
     /// failure, say how it should have gone, and let Andrew introspect why he
     /// didn't match before he offers a belief to change.
@@ -532,6 +541,28 @@ pub struct Root {
     pub(super) mission_at: Option<Instant>,
     pub(super) mission_health: Option<(String, super::github::Load<crate::valley::RunHealth>)>,
     pub(super) mission_health_at: Option<Instant>,
+    /// Phase 2.2 (work_d4be526baa, Father 7 Dec 2026): the running jobs by
+    /// project, read from /work/live-capacity and named by the board, and the
+    /// one run the observe/steer view holds open.
+    pub(super) mission_jobs: Option<super::github::Load<super::mission_jobs::JobList>>,
+    pub(super) mission_jobs_at: Option<Instant>,
+    pub(super) observe_run: Option<String>,
+    pub(super) observe: Option<super::github::Load<super::mission_jobs::Observe>>,
+    pub(super) observe_at: Option<Instant>,
+    pub(super) observe_answer: HashMap<String, Entity<TextInput>>,
+    pub(super) observe_armed: Option<(String, Instant)>,
+    /// Andrew's controls page (docs/andruide-status.md item 3, Father 12 Dec
+    /// 2026): the three levers read from the valley, the machine the restart
+    /// goes to, the boxes the page types into, the armed restart, and the
+    /// page's last note.
+    pub(super) controls: Option<super::github::Load<super::andrew_controls::Controls>>,
+    pub(super) controls_at: Option<Instant>,
+    pub(super) controls_pool_input: Option<Entity<TextInput>>,
+    pub(super) controls_queue_input: Option<Entity<TextInput>>,
+    pub(super) controls_daily_input: Option<Entity<TextInput>>,
+    pub(super) controls_machine: Option<String>,
+    pub(super) controls_armed: Option<(String, Instant)>,
+    pub(super) controls_note: Option<(String, bool, Instant)>,
     /// The Valley page's command bar (Father, 20 Nov 2026 - step 4): the typed
     /// line, what it last said, and which write waits on a second word.
     pub(super) command_input: Entity<TextInput>,
@@ -569,6 +600,8 @@ pub struct Root {
     pub(super) teach_run: Option<(super::github::Load<crate::valley::RunTalk>, Instant)>,
     pub(super) teach_run_id: Option<String>,
     pub(super) teach_lessons: Option<(super::github::Load<Vec<crate::valley::Lesson>>, Instant)>,
+    // WHY (work_df974e5cb2): kindling eval rounds feed the teach lane's coach view.
+    pub(super) teach_kindling: Option<(super::github::Load<Vec<crate::valley::KindlingEval>>, Instant)>,
     pub(super) teach_armed: Option<(String, Instant)>,
     pub(super) teach_note: Option<(String, bool, Instant)>,
     /// Valleys on the local network, as last heard over mDNS.
@@ -652,6 +685,13 @@ pub struct Root {
     pub(super) acp_status_message: Option<String>,
     pub(super) acp_draft: Option<String>,
     pub(super) andrew_graph: Option<(String, Vec<crate::valley::ChatNode>)>,
+    /// The conversation's own scroll. WHY (Father, 12 Dec 2026: "it doesnt
+    /// scroll the chat"): the chat page stopped scrolling itself so the
+    /// composer can stay put, so its last turn scrolls this to the bottom.
+    pub(super) andrew_talk_scroll: ScrollHandle,
+    /// The microphone, while Father is talking to Andrew (src/voice.rs).
+    /// One at a time: the next press stops it and sends what it heard.
+    pub(super) andrew_mic: Option<crate::voice::Mic>,
     /// A turn is in flight on this session key: the composer shows Stop
     /// (interrupt) and the transcript polls live until it lands.
     pub(super) andrew_flight: Option<String>,
@@ -887,6 +927,21 @@ impl Root {
             mission_at: None,
             mission_health: None,
             mission_health_at: None,
+            mission_jobs: None,
+            mission_jobs_at: None,
+            observe_run: None,
+            observe: None,
+            observe_at: None,
+            observe_answer: HashMap::new(),
+            observe_armed: None,
+            controls: None,
+            controls_at: None,
+            controls_pool_input: None,
+            controls_queue_input: None,
+            controls_daily_input: None,
+            controls_machine: None,
+            controls_armed: None,
+            controls_note: None,
             valleys: Vec::new(),
             valleys_scanning: false,
             rescue_reports: None,
@@ -919,6 +974,7 @@ impl Root {
             teach_run: None,
             teach_run_id: None,
             teach_lessons: None,
+            teach_kindling: None,
             teach_armed: None,
             teach_note: None,
             run_picked: None,
@@ -950,6 +1006,8 @@ impl Root {
             acp_status_message: None,
             acp_draft: None,
             andrew_graph: None,
+            andrew_talk_scroll: ScrollHandle::new(),
+            andrew_mic: None,
             andrew_flight: None,
             andrew_prefill: None,
             valley_join_input: None,
@@ -1279,6 +1337,13 @@ impl Root {
             "usage" => self.navigate(Route::Usage, window, cx),
             "valley" => self.navigate(Route::Valley, window, cx),
             "triage" => self.navigate(Route::Triage, window, cx),
+            // "mission-jobs", or "observe:<run-id>" for one run.
+            "mission-jobs" => self.navigate(Route::MissionJobs, window, cx),
+            "controls" => self.navigate(Route::Controls, window, cx),
+            "observe" => {
+                self.open_observe(arg.to_string(), cx);
+                self.navigate(Route::Observe(arg.to_string()), window, cx);
+            }
             "valley-scene" => self.navigate(Route::ValleyScene, window, cx),
             // "schedules", or "schedules:<machine>/<id>" with that one's runs open.
             "schedules" => {
@@ -2888,7 +2953,12 @@ impl Root {
                     .child(self.nav_item("nav-jobs", "workflow", kit::tiles::JOBS, "Jobs", Some(s.counts.queued + s.counts.running), Route::Jobs, "jobs", cx))
                     // The Torches page is off the nav (Father, 12 Nov 2026:
                     // work hands to Andrew through the chat, so the page is
-                    // redundant; Route::Boxes stays for deep links).                    .child(self.nav_item("nav-github", "agent-github", super::github::TILE, "GitHub", self.gh.waiting(), Route::Github, "github", cx))
+                    // redundant; Route::Boxes stays for deep links).
+                    // WHY this sits on its own line (UI scan 12 Dec 2026, F1):
+                    // it used to share the comment line above, so the whole
+                    // row was commented out and the GitHub page — inbox,
+                    // repos, items — became unreachable, badge and all.
+                    .child(self.nav_item("nav-github", "agent-github", super::github::TILE, "GitHub", self.gh.waiting(), Route::Github, "github", cx))
                     .child(self.nav_item("nav-usage", "gauge", kit::tiles::USAGE, "Usage", None, Route::Usage, "usage", cx))
                     // The work board is the work board - no bare "Valley"
                     // label, and 'flame' isn't in the bundled icon set so
@@ -2902,6 +2972,9 @@ impl Root {
                     .child(self.nav_item("nav-triage", "inbox", super::triage::TILE, "Triage", self.triage_badge(), Route::Triage, "triage", cx))
                     // The Teach lane: beliefs, not the queue (Father 21 Nov 2026).
                     .child(self.nav_item("nav-teach", "book-open", super::teach::TILE, "Teach", None, Route::Teach, "teach", cx))
+                    // Andrew's controls: the levers, the restart and the money
+                    // (docs/andruide-status.md item 3, Father 12 Dec 2026).
+                    .child(self.nav_item("nav-controls", "gauge", super::andrew_controls::TILE, "Controls", None, Route::Controls, "controls", cx))
                     .child(self.nav_item("nav-scene", "layers", super::valley_scene::TILE, "Valley", None, Route::ValleyScene, "valley-scene", cx))
                     .child(self.nav_item("nav-campfires", "eye", super::campfires::TILE, "Campfires", self.campfires_badge(), Route::Campfires, "campfires", cx))
                     .child(self.nav_item("nav-run", "zap", kit::tiles::RUN, "Run", None, Route::Run, "run", cx))
@@ -4122,6 +4195,9 @@ impl Root {
             Route::Activity => self.render_activity(cx).into_any_element(),
             Route::Usage => self.render_usage(cx),
             Route::Valley => self.render_valley(cx),
+            Route::MissionJobs => self.render_mission_jobs(cx),
+            Route::Observe(id) => self.render_observe(cx, &id),
+            Route::Controls => self.render_controls(cx),
             Route::Triage => self.render_triage(cx),
             Route::Teach => self.render_teach(cx),
             Route::ValleyScene => self.render_valley_scene(cx),
@@ -4391,6 +4467,9 @@ fn route_title(s: &Snapshot, route: &Route) -> (Option<&'static str>, String) {
         // Titles track the nav rename (Father 18 Nov 2026 screenshot review):
         // the work board says what it is; the scene is "the Valley".
         Route::Valley => (None, "Work Board".into()),
+        Route::MissionJobs => (Some("Work Board"), "Active jobs".into()),
+        Route::Observe(id) => (Some("Work Board"), format!("Run {id}")),
+        Route::Controls => (Some("Work Board"), "Controls".into()),
         Route::Triage => (None, "Triage".into()),
         Route::Teach => (None, "Teach".into()),
         Route::ValleyScene => (None, "Valley".into()),
