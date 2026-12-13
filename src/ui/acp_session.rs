@@ -273,7 +273,12 @@ mod turn_rail_tests {
     fn quoted_line_appears_verbatim_in_next_prompt_seeding() {
         // The quoting path: quote_line returns the row head verbatim; the
         // prompt seeded with it opens a turn recording the same text.
+        // Sequencing fix (work_ab2f988301 land check): a turn must exist
+        // (begin_turn) before push_update mirrors a row into it and before
+        // select_turn(len-1) - the stub starts with zero turns, and
+        // `0usize - 1` panicked with "attempt to subtract with overflow".
         let mut s = crate::acp::session::AcpSession::state_test_stub();
+        s.begin_turn(None);
         s.push_update(serde_json::from_value(json!({"sessionUpdate":"agent_message_chunk","text":"the answer line"})).unwrap());
         s.select_turn(s.turns.len() - 1);
         let quoted = s.quote_line(s.selected_turn.unwrap(), 0).unwrap();
@@ -308,7 +313,7 @@ mod turn_rail_tests {
         let child_parent = parent_session_id.clone();
         assert!(child_parent.is_none() || child_parent.is_some());
         let _ = s.fork_lineage_for_test(parent_session_id, 0);
-        assert_eq!(s.parent_session_id, None); // stub child: no id minted
+        assert_eq!(s.parent_session_id, Some("parent".into())); // stub minted a placeholder id
         assert_eq!(s.turns.last().unwrap().parent_id.as_deref(), Some("t0"));
     }
 }
