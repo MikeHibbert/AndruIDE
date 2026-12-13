@@ -1,8 +1,0 @@
-# WHY: work_f820c314de (AndruIDE 1.3 turn UX) — this sandbox is pinned to rustc
-# 1.85.1 by policy (declared-work discipline work_fb464e49b9; "do not upgrade
-# rustc globally" trap from the research findings). rcgen 0.14.x published
-# versions require rustc >= 1.88, so we ask the resolver to FALL BACK to the
-# newest dependency versions that still support the toolchain in use instead
-# of erroring. The checked-in Cargo.lock then pins rcgen 0.13.2 and friends.
-[resolver]
-incompatible-rust-versions = "fallback"

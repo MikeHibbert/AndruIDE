@@ -174,7 +174,9 @@ impl AcpSession {
         true
     }
 
-    fn push_update(&mut self, u: crate::acp::proto::SessionUpdatePayload) {
+    // WHY (work_f820c314de): the turn-rail tests in src/ui/acp_session.rs
+    // feed update rows through this method; crate-wide, not public API.
+    pub(crate) fn push_update(&mut self, u: crate::acp::proto::SessionUpdatePayload) {
         match u.session_update.as_str() {
             "agent_message_chunk" => match self.rows.last_mut() {
                 Some(UpdateRow::Message { text }) => text.push_str(&u.text.unwrap_or_default()),
@@ -228,10 +230,20 @@ impl AcpSession {
     }
 
     pub async fn prompt(&mut self, text: &str) -> Result<()> {
-        // Phase 1.3 (work_f820c314de): each user prompt opens a first-class
-        // turn. If the prompt was seeded by quote_line, the turn records
-        // the quoted text verbatim.
-        self.begin_turn(None);
+        self.prompt_with_quote(text, None).await
+    }
+
+    /// Phase 1.3 (work_f820c314de): each user prompt opens a first-class turn,
+    /// and a prompt seeded from the turn rail records the quoted line it
+    /// carries — verbatim, never rewritten. WHY: prompt() opened every turn
+    /// with quoted_from None, so the quote the rail captured was dropped
+    /// before the turn could show what seeded it.
+    pub async fn prompt_with_quote(
+        &mut self,
+        text: &str,
+        quoted_from: Option<String>,
+    ) -> Result<()> {
+        self.begin_turn(quoted_from);
         self.status = StatusMark::Running;
         self.client
             .notify(

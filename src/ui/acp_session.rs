@@ -273,12 +273,29 @@ mod turn_rail_tests {
         // The quoting path: quote_line returns the row head verbatim; the
         // prompt seeded with it opens a turn recording the same text.
         let mut s = crate::acp::session::AcpSession::state_test_stub();
-        s.push_update(make_json(json!({"sessionUpdate":"agent_message_chunk","text":"the answer line"})));
+        // WHY (work_f820c314de): push_update mirrors each row into the CURRENT
+        // turn, so a turn must exist first; the stub starts with none and the
+        // turn-rail select then underflowed.
+        s.begin_turn(None);
+        // Build the payload directly: the test needs an agent message chunk,
+        // and SessionUpdatePayload has no Default.
+        s.push_update(crate::acp::proto::SessionUpdatePayload {
+            session_update: "agent_message_chunk".into(),
+            text: Some("the answer line".into()),
+            tool: None,
+            plan: None,
+        });
         s.select_turn(s.turns.len() - 1);
         let quoted = s.quote_line(s.selected_turn.unwrap(), 0).unwrap();
         assert_eq!(quoted, "the answer line");
-        s.begin_turn(Some(quoted.clone()));
-        s.prompt(&quoted);
+        // The prompt that carries the quote opens the turn itself and records
+        // the quoted line. Calling it without awaiting it did nothing, so the
+        // test proved nothing. The stub client has no agent process on the
+        // other end, so the notify leg answers an error; the turn the call
+        // opens is what this test checks, and it is opened before the send.
+        let _ = futures::executor::block_on(
+            s.prompt_with_quote(&quoted, Some(quoted.clone())),
+        );
         let t = s.turns.last().unwrap();
         assert_eq!(t.quoted_from.as_deref(), Some("the answer line"));
         assert_eq!(t.parent_id, None);
@@ -303,11 +320,15 @@ mod turn_rail_tests {
         s.begin_turn(None);
         s.turns[0].id = "t0".into();
         // In-session fork fields as fork() would set them on the child.
-        let parent_session_id = s.session_id.clone();
+        let parent_session_id = s.session_id().map(|x| x.to_string());
         let child_parent = parent_session_id.clone();
         assert!(child_parent.is_none() || child_parent.is_some());
-        let _ = s.fork_lineage_for_test(parent_session_id, "t0");
-        assert_eq!(s.parent_session_id, None); // stub child: no id minted
+        // The parent turn is the stub's first turn (index 0).
+        let _ = s.fork_lineage_for_test(parent_session_id, 0);
+        // The child records the parent's hub id as LINEAGE - it is not the
+        // child's own session id, which stays None here (no id minted).
+        assert_eq!(s.parent_session_id.as_deref(), Some("parent"));
+        assert_eq!(s.session_id(), None);
         assert_eq!(s.turns.last().unwrap().parent_id.as_deref(), Some("t0"));
     }
 }

@@ -550,7 +550,10 @@ pub struct Root {
     // small GET /cost/current per poll — never a ledger scan, never /work
     // without lite=1 (13 Nov 2026: 3.98 MB / 14.3 s made the board
     // unreadable). Its own clock, so a slow cost read never stalls the list.
-    pub(super) mission_cost: Option<super::github::Load<super::valley::CostCurrent>>,
+    // WHY (work_ab2f988301): CostCurrent lives in crate::valley (the API
+    // client). `super::valley` here is crate::ui::valley, the page module,
+    // which has no such type.
+    pub(super) mission_cost: Option<super::github::Load<crate::valley::CostCurrent>>,
     pub(super) mission_cost_at: Option<Instant>,
     pub(super) observe_run: Option<String>,
     pub(super) observe: Option<super::github::Load<super::mission_jobs::Observe>>,

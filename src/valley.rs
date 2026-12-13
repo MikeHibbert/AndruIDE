@@ -1370,7 +1370,9 @@ pub struct CostCurrent {
 }
 
 /// One run's priced cost inside `GET /cost/current`'s per-run map.
-#[derive(Debug, Clone, Default, Deserialize)]
+// WHY (work_ab2f988301): the strip skips a repaint when the answer is
+// unchanged, and it compares the whole map — so the value must be PartialEq.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
 pub struct RunCost {
     #[serde(default)]
     pub cost_usd: f64,
