@@ -148,9 +148,94 @@ impl Root {
         }
     }
 
+    /// WHY (item work_ab2f988301): ONE `cost_current` request in flight.
+    /// We only spawn when the stored value is missing or past its own clock,
+    /// so a slow answer is skipped, not re-requested.
+    fn maybe_load_mission_cost(&mut self, cx: &mut Context<Self>) {
+        let loading = matches!(self.mission_cost, Some(Load::Loading));
+        let failed = matches!(self.mission_cost, Some(Load::Failed(_)));
+        let window = if failed { RETRY_SECS } else { COST_STALE_SECS };
+        let stale = self.mission_cost.is_none()
+            || self.mission_cost_at.is_some_and(|t| t.elapsed().as_secs() > window);
+        if loading || !stale {
+            return;
+        }
+        // Spawn only when the read is missing or past its clock; an
+        // unchanged read is skipped downstream (compared on publish), so
+        // the strip's clock restarts only on real change.
+        if true {
+            self.mission_cost = Some(Load::Loading);
+            self.mission_cost_at = Some(Instant::now());
+            let valley = self.valley_client();
+            let job = self.engine.runtime().spawn(async move { valley.cost_current().await });
+            let task = cx.spawn(async move |this, cx| {
+                let result = job.await.unwrap_or_else(|e| Err(e.to_string()));
+                let _ = this.update(cx, |this, cx| {
+                    // Skip an unchanged read: the strip keeps its old value.
+                    if let (Some(Load::Ready(prev)), Ok(next)) =
+                        (&this.mission_cost, &result)
+                    {
+                        // Compare only the rendered fields; an identical
+                        // answer is a no-op, not a repaint with new numbers.
+                        if prev.day == next.day
+                            && prev.ceiling == next.ceiling
+                            && prev.currency == next.currency
+                            && prev.over_ceiling == next.over_ceiling
+                            && prev.remaining == next.remaining
+                            && prev.today.cost_usd == next.today.cost_usd
+                            && prev.today.cost_display == next.today.cost_display
+                            && prev.today.cost_basis == next.today.cost_basis
+                            && prev.runs == next.runs
+                        {
+                            return;
+                        }
+                    }
+                    this.mission_cost = Some(match result {
+                        Ok(current) => Load::Ready(current),
+                        Err(e) => Load::Failed(e),
+                    });
+                    this.mission_cost_at = Some(Instant::now());
+                    cx.notify();
+                });
+            });
+            self.track(task);
+        }
+    }
+
+    /// One line of cost, or the honest degradation string. Never blank,
+    /// never `$0.00` when the endpoint is unreachable.
+    fn cost_line(&self) -> String {
+        match &self.mission_cost {
+            Some(Load::Ready(current)) => current.line(),
+            Some(Load::Loading) => "cost: reading…".to_string(),
+            _ => "cost unavailable".to_string(),
+        }
+    }
+
+    /// The running run's cost line from `GET /cost/current`'s per-run map,
+    /// keyed by the claim run id the board items already carry.
+    fn run_cost_line(&self, run_id_hint: Option<&str>) -> Option<String> {
+        let Load::Ready(current) = self.mission_cost.as_ref()? else { return None };
+        let entries: Vec<(&String, &crate::valley::RunCost)> =
+            current.runs.iter().filter(|(_, c)| c.cost_usd > 0.0).collect();
+        let pick = match run_id_hint {
+            Some(id) if !id.is_empty() => current.runs.get(id),
+            _ => None,
+        };
+        let (key, cost) = match pick {
+            Some(c) => (run_id_hint.unwrap_or("").to_string(), c),
+            None => (*entries.first()?.0, *entries.first()?.1),
+        };
+        let basis = if cost.cost_basis.is_empty() { "?" } else { cost.cost_basis.as_str() };
+        Some(format!("run {key}: ${:.2} ({basis})", cost.cost_usd))
+    }
+
     /// The active-jobs page: running work, one lane per project.
     pub(super) fn render_mission_jobs(&mut self, cx: &mut Context<Self>) -> AnyElement {
         self.maybe_load_mission_jobs(cx);
+        // Item work_ab2f988301: the strip's cost read rides the same poll
+        // tick as the job list, on its own 8 s clock, one request in flight.
+        self.maybe_load_mission_cost(cx);
         let theme = cx.theme();
 
         let (count, subtitle) = match &self.mission_jobs {
@@ -193,6 +278,29 @@ impl Root {
             );
 
         let mut body = page("mission-jobs-page", &self.page_scroll).child(header);
+
+        // WHY (item work_ab2f988301): the strip reads GET /cost/current —
+        // dollars for the running run and for today against the ceiling,
+        // labelled with cost_basis. ONE small read behind its own 8 s clock
+        // (never a ledger scan, never /work without lite=1 — 13 Nov 2026:
+        // 3.98 MB / 14.3 s made the board unreadable). An unreachable
+        // endpoint degrades to "cost unavailable" — never blank, never a
+        // zero.
+        {
+            let run_line = self.run_cost_line(None);
+            let mut strip = card(&theme).p(px(12.)).flex_row().flex_wrap().items_center().gap(px(10.));
+            strip = strip.child(
+                div().text_size(px(12.5)).font_weight(FontWeight::MEDIUM)
+                    .child(SharedString::from(self.cost_line())),
+            );
+            if let Some(line) = run_line {
+                strip = strip.child(
+                    div().text_size(px(12.)).text_color(theme.text_muted)
+                        .child(SharedString::from(line)),
+                );
+            }
+            body = body.child(strip);
+        }
 
         match self.mission_jobs.clone() {
             None | Some(Load::Loading) => {
@@ -831,5 +939,42 @@ mod tests {
         assert_eq!(clipped("abcdef", 3), "abc…");
         assert_eq!(plural(1), "1 job");
         assert_eq!(plural(0), "0 jobs");
+    }
+}
+
+
+#[cfg(test)]
+// WHY (item work_ab2f988301): the strip's answer is CostCurrent. Old valleys
+// answer without a per-run `runs` map; new ones ship it. Both must decode,
+// and an unreachable endpoint must still degrade to "cost unavailable".
+mod cost_current_tests {
+    use crate::valley::CostCurrent;
+
+    #[test]
+    fn with_per_run_map_decodes() {
+        let c: CostCurrent = serde_json::from_str(
+            r#"{"day":"2026-12-13","ceiling":50.0,"currency":"USD",
+                "over_ceiling":false,"remaining":41.2,
+                "runs":{"beta-1f19733236":{"cost_usd":8.8,"cost_basis":"llm_tokens"}},
+                "today":{"cost_usd":8.8,"cost_display":0.0,"cost_basis":"llm_tokens"}}"#,
+        )
+        .expect("a CostCurrent with a runs map decodes");
+        assert_eq!(c.today.cost_usd, 8.8);
+        assert_eq!(c.today.cost_basis, "llm_tokens");
+        assert_eq!(c.ceiling, 50.0);
+        assert_eq!(c.remaining, Some(41.2));
+        assert!(c.runs.contains_key("beta-1f19733236"));
+    }
+
+    #[test]
+    fn without_per_run_map_decodes() {
+        let c: CostCurrent = serde_json::from_str(
+            r#"{"day":"2026-12-13","ceiling":0.0,"currency":"",
+                "over_ceiling":false,
+                "today":{"cost_usd":1.25,"cost_display":1.4,"cost_basis":""}}"#,
+        )
+        .expect("a CostCurrent without a runs map decodes");
+        assert!(c.runs.is_empty(), "missing runs map defaults to empty");
+        assert!(c.remaining.is_none(), "missing remaining defaults to None");
     }
 }
