@@ -4691,7 +4691,10 @@ pub async fn cost_current(engine: &Arc<Engine>) -> ApiResult<CostCurrent> {
     let mut run = 0.;
     let mut day = 0.;
     let all = engine.usage_all(1).await;
-    for r in all.iter().flatten() {
+    // Verify-stage fix (work_b22c02d9ef): usage_all yields (id, Result) pairs;
+    // flatten() cannot unwrap them, so destructure and skip errors instead.
+    for (_, r) in all.iter() {
+        let Ok(r) = r else { continue };
         for h in &r.hours {
             let Some(c) = crate::fleet::usage::cost(&h.model, &h.tokens) else { continue };
             run += c;

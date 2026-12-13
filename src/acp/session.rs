@@ -174,7 +174,7 @@ impl AcpSession {
         true
     }
 
-    fn push_update(&mut self, u: crate::acp::proto::SessionUpdatePayload) {
+    pub(crate) fn push_update(&mut self, u: crate::acp::proto::SessionUpdatePayload) {
         match u.session_update.as_str() {
             "agent_message_chunk" => match self.rows.last_mut() {
                 Some(UpdateRow::Message { text }) => text.push_str(&u.text.unwrap_or_default()),

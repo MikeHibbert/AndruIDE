@@ -228,7 +228,7 @@ impl Root {
         };
         let (key, cost) = match pick {
             Some(c) => (run_id_hint.unwrap_or("").to_string(), c),
-            None => (*entries.first()?.0, *entries.first()?.1),
+            None => (entries.first()?.0.clone(), entries.first()?.1), // RunCost isn't Copy (verify-stage fix, work_b22c02d9ef)
         };
         let basis = if cost.cost_basis.is_empty() { "?" } else { cost.cost_basis.as_str() };
         Some(format!("run {key}: ${:.2} ({basis})", cost.cost_usd))

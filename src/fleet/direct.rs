@@ -137,7 +137,8 @@ fn identity() -> Result<(CertificateDer<'static>, PrivateKeyDer<'static>), Strin
     }
     crate::config::create_private_dir(&dir).map_err(|e| e.to_string())?;
     let made = rcgen::generate_simple_self_signed(vec!["andruide-app".to_string()]).map_err(|e| e.to_string())?;
-    let (cert, key) = (made.cert.der().to_vec(), made.key_pair.serialize_der());
+    // rcgen 0.13: CertifiedKey field is signing_key (verify-stage fix, work_b22c02d9ef)
+    let (cert, key) = (made.cert.der().to_vec(), made.signing_key.serialize_der());
     {
         use std::io::Write;
         #[cfg(unix)]

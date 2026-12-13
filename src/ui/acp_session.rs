@@ -266,6 +266,7 @@ pub fn turn_link_target(
 #[cfg(test)]
 mod turn_rail_tests {
     use super::*;
+    use serde_json::json;
     use crate::acp::session::UpdateRow as Row;
 
     #[test]
@@ -273,7 +274,7 @@ mod turn_rail_tests {
         // The quoting path: quote_line returns the row head verbatim; the
         // prompt seeded with it opens a turn recording the same text.
         let mut s = crate::acp::session::AcpSession::state_test_stub();
-        s.push_update(make_json(json!({"sessionUpdate":"agent_message_chunk","text":"the answer line"})));
+        s.push_update(serde_json::from_value(json!({"sessionUpdate":"agent_message_chunk","text":"the answer line"})).unwrap());
         s.select_turn(s.turns.len() - 1);
         let quoted = s.quote_line(s.selected_turn.unwrap(), 0).unwrap();
         assert_eq!(quoted, "the answer line");
@@ -303,10 +304,10 @@ mod turn_rail_tests {
         s.begin_turn(None);
         s.turns[0].id = "t0".into();
         // In-session fork fields as fork() would set them on the child.
-        let parent_session_id = s.session_id.clone();
+        let parent_session_id = s.session_id().map(str::to_string);
         let child_parent = parent_session_id.clone();
         assert!(child_parent.is_none() || child_parent.is_some());
-        let _ = s.fork_lineage_for_test(parent_session_id, "t0");
+        let _ = s.fork_lineage_for_test(parent_session_id, 0);
         assert_eq!(s.parent_session_id, None); // stub child: no id minted
         assert_eq!(s.turns.last().unwrap().parent_id.as_deref(), Some("t0"));
     }
