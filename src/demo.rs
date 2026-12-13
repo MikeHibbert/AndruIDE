@@ -1157,6 +1157,7 @@ pub mod github {
             changed_files: 6,
             checks: Checks { total: 4, passed: 4, ..Default::default() },
             reviews: vec![Review { author: "devon".into(), state: "APPROVED".into() }],
+            files: Vec::new(), // work_ab2f988301 verify: demo pull payload must carry the new files field (E0063).
         });
         Some(Detail { item, body, comments, pull })
     }

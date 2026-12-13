@@ -116,6 +116,7 @@ pub struct PullInfo {
     pub changed_files: u32,
     pub checks: Checks,
     pub reviews: Vec<Review>,
+    pub files: Vec<FileDiff>,
 }
 
 /// One issue or pull request with its description and conversation.
@@ -556,7 +557,22 @@ impl Client {
         let p: RawPull = self.get(&format!("/repos/{full_name}/pulls/{number}")).await.map_err(|e| e.message)?;
         let reviews_path = format!("/repos/{full_name}/pulls/{number}/reviews?per_page=100");
         let checks_path = format!("/repos/{full_name}/commits/{}/check-runs?per_page=100", p.head.sha);
-        let (reviews, runs) = futures::join!(self.get::<Vec<RawReview>>(&reviews_path), self.get::<RawCheckRuns>(&checks_path));
+        // The landing desk queue must show the diff (work_0ee9b8d1d5,
+        // docs/andruide_enhancements.md §2.3): fetch the files endpoint in the
+        // same join as reviews/checks so the 60 s poll spends no extra round-trip.
+        let files_path = format!("/repos/{full_name}/pulls/{number}/files?per_page=20");
+        let (reviews, runs, raw_files) = futures::join!(
+            self.get::<Vec<RawReview>>(&reviews_path),
+            self.get::<RawCheckRuns>(&checks_path),
+            self.get::<Vec<RawFileDiff>>(&files_path),
+        );
+        let files = raw_files.unwrap_or_default().into_iter().map(|r| FileDiff {
+            filename: r.filename,
+            status: r.status,
+            additions: r.additions,
+            deletions: r.deletions,
+            patch: r.patch,
+        }).collect::<Vec<FileDiff>>();
         // The latest review per person is what counts.
         let mut latest: Vec<Review> = Vec::new();
         for r in reviews.unwrap_or_default() {
@@ -578,6 +594,7 @@ impl Client {
             changed_files: p.changed_files,
             checks,
             reviews: latest,
+            files,
         })
     }
 
@@ -687,5 +704,54 @@ mod tests {
             assert!(r.get(field).is_some(), "{field} stays for the iPad and for agents");
         }
         assert!(r["parent"].is_null() && r["can_push"] == false);
+    }
+}
+
+
+/// Landing-desk diff payload (work_0ee9b8d1d5, docs/andruide_enhancements.md §2.3):
+/// the queue must show the diff, the rationale and the verdict evidence, so the
+/// hub carries the per-file patch alongside reviews and checks.
+#[derive(Clone, Debug, Default, Serialize)]
+pub struct FileDiff {
+    pub filename: String,
+    pub status: String,
+    pub additions: i64,
+    pub deletions: i64,
+    pub patch: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct RawFileDiff {
+    #[serde(default)]
+    filename: String,
+    #[serde(default)]
+    status: String,
+    #[serde(default)]
+    additions: i64,
+    #[serde(default)]
+    deletions: i64,
+    patch: Option<String>,
+}
+
+impl Client {
+    /// Per-file diff for the landing desk (work_0ee9b8d1d5). Uses the shared
+    /// `get` transport, so the 60 s poll stays rate-limit-respectful (ETag
+    /// conditional requests return 304 on unchanged content without costing
+    /// rate-limit budget).
+    pub async fn pull_files(&self, full_name: &str, number: u64) -> Result<Vec<FileDiff>, String> {
+        let raws: Vec<RawFileDiff> = self
+            .get(&format!("/repos/{full_name}/pulls/{number}/files?per_page=20"))
+            .await
+            .map_err(|e| e.message)?;
+        Ok(raws
+            .into_iter()
+            .map(|r| FileDiff {
+                filename: r.filename,
+                status: r.status,
+                additions: r.additions,
+                deletions: r.deletions,
+                patch: r.patch,
+            })
+            .collect())
     }
 }
