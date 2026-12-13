@@ -305,13 +305,26 @@ impl Root {
             let result = job.await.unwrap_or_else(|_e| None);
             let _ = this.update(cx, |this, cx| {
                 match result {
+                    // Declared-work (work_fb464e49b9) + item acceptance: the restart is a
+                    // host act, so the page shows the exact command AND the operation's
+                    // output, never just a verdict.
                     Some(op) if op.status == "succeeded" => {
-                        this.controls_say(format!("{CORE_CONTAINER} restarted on {named}."), false, cx);
+                        let out = op.log.last().cloned().unwrap_or_else(|| "(no output recorded)".into());
+                        this.controls_say(
+                            format!("Sent `docker restart {CORE_CONTAINER}` to {named}. It finished. Output:\n{out}"),
+                            false,
+                            cx,
+                        );
                         this.controls_reread(cx);
                     }
                     Some(op) => {
                         let why = op.error.or_else(|| op.log.last().cloned()).unwrap_or_else(|| op.status.clone());
-                        this.controls_say(format!("The restart did not finish: {why}"), true, cx);
+                        let out = op.log.last().cloned().unwrap_or_else(|| "(no output recorded)".into());
+                        this.controls_say(
+                            format!("Sent `docker restart {CORE_CONTAINER}` to {named}. It did not finish ({why}). Output:\n{out}"),
+                            true,
+                            cx,
+                        );
                     }
                     None => this.controls_say("The restart is not on the operations list any more. Check the machine's Services page.".into(), true, cx),
                 }
@@ -564,7 +577,7 @@ impl Root {
             .child(detail(
                 theme,
                 format!(
-                    "Sends `docker restart {CORE_CONTAINER}` to the machine that hosts the valley. It waits for 0 active runs (now {running}) and asks twice.",
+                    "Sends exactly `docker restart {CORE_CONTAINER}` to the machine that hosts the valley and shows that command and its output afterwards. It waits for 0 active runs (now {running}), asks twice within {ARM_SECS}s, and never runs by default.",
                 ),
             ))
             .child(chips)
