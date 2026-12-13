@@ -14,6 +14,7 @@
 //!           user — unset means "not configured"), `ANDRUIDE_VALLEY_PASSWORD`
 
 use std::collections::BTreeMap;
+use std::collections::HashMap; // WHY: work_ab2f988301 - CostCurrent.runs per-run cost map (GET /cost/current), serde-defaulted
 
 use serde::{Deserialize, Serialize};
 
@@ -1363,6 +1364,23 @@ pub struct CostCurrent {
     pub remaining: Option<f64>,
     #[serde(default)]
     pub today: CostToday,
+    /// Per-run cost, keyed by the claim run id (`GET /cost/current`).
+    /// WHY (item work_ab2f988301): the mission strip names the running run's
+    /// dollars; `#[serde(default)]` so an older/newer valley answer that
+    /// omits the map still decodes.
+    #[serde(default)]
+    pub runs: HashMap<String, RunCost>,
+}
+
+/// One running run's cost, as `GET /cost/current` reports it.
+#[derive(Debug, Clone, Default, Deserialize, PartialEq)]
+pub struct RunCost {
+    /// The run's charged dollars.
+    #[serde(default)]
+    pub cost_usd: f64,
+    /// Where the figure came from (`provider_usage_api`, `rate_table`, ...).
+    #[serde(default)]
+    pub cost_basis: String,
 }
 
 /// Today's block inside `GET /cost/current`.

@@ -545,6 +545,9 @@ pub struct Root {
     /// project, read from /work/live-capacity and named by the board, and the
     /// one run the observe/steer view holds open.
     pub(super) mission_jobs: Option<super::github::Load<super::mission_jobs::JobList>>,
+    /// WHY (item work_ab2f988301): the strip's typed cost read and its clock.
+    pub(super) mission_cost: Option<super::github::Load<crate::valley::CostCurrent>>,
+    pub(super) mission_cost_at: Option<std::time::Instant>,
     pub(super) mission_jobs_at: Option<Instant>,
     pub(super) observe_run: Option<String>,
     pub(super) observe: Option<super::github::Load<super::mission_jobs::Observe>>,
@@ -928,6 +931,8 @@ impl Root {
             mission_health: None,
             mission_health_at: None,
             mission_jobs: None,
+            mission_cost: None,
+            mission_cost_at: None,
             mission_jobs_at: None,
             observe_run: None,
             observe: None,

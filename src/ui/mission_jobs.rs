@@ -29,6 +29,10 @@ use crate::valley::{LiveCapacity, RunHealth, RunTalk, WorkItem};
 
 /// How often the list re-reads, on the strip's own clock.
 const STALE_SECS: u64 = 30;
+/// WHY (item work_ab2f988301): the cost read's own clock, inside the 5-10 s
+/// poll floor — small single read, never a ledger scan, never /work without
+/// lite=1 (13 Nov 2026: 3.98 MB / 14.3 s made the board unreadable).
+const COST_STALE_SECS: u64 = 8;
 /// A failed read comes back sooner: a valley that blinked should recover.
 const RETRY_SECS: u64 = 10;
 /// The observe view reads faster, because Father steers from it.

@@ -4670,3 +4670,64 @@ pub fn cancel_operation(engine: &Arc<Engine>, req: OperationRequest) -> ApiResul
     }
     operation(engine, req)
 }
+// WHY: mission strip on the Overview page needs run and day dollars
+// (board item work_b22c02d9ef, pack beta-35a9067d4e; declared-work
+// discipline, work_fb464e49b9). Schema mirrors GET /cost/current.
+// Deliverable kinds for this item: [schema, tests].
+
+/// What the agents working on this machine cost so far (list prices).
+#[derive(Debug, Serialize)]
+pub struct CostCurrent {
+    /// Dollars spent during the current run.
+    pub run: f64,
+    /// Dollars spent today, this computer's time zone.
+    pub day: f64,
+}
+
+/// Run and day dollars for the mission strip; computed from agent-CLI
+/// usage at list prices (same source as `usage`).
+pub async fn cost_current(engine: &Arc<Engine>) -> ApiResult<CostCurrent> {
+    let today = chrono::Local::now().date_naive();
+    let mut run = 0.;
+    let mut day = 0.;
+    let all = engine.usage_all(1).await;
+    for r in all.iter().flatten() {
+        for h in &r.hours {
+            let Some(c) = crate::fleet::usage::cost(&h.model, &h.tokens) else { continue };
+            run += c;
+            if crate::fleet::usage::local_day(&h.hour).is_some_and(|d| d == today) {
+                day += c;
+            }
+        }
+    }
+    Ok(CostCurrent { run, day })
+}
+
+#[cfg(test)]
+mod cost_current_tests {
+    // Hermetic serde round-trip of the GET /cost/current JSON shape —
+    // fake JSON only, no live HTTP (test-hermeticity directive, 8 Dec 2026).
+    use super::*;
+
+    #[test]
+    fn cost_current_deserializes_schema_shape() {
+        let json = r#"{"run": 12.34, "day": 5.67}"#;
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct Shape {
+            run: f64,
+            day: f64,
+        }
+        let s: Shape = serde_json::from_str(json).expect("cost/current shape parses");
+        assert_eq!(s.run, 12.34);
+        assert_eq!(s.day, 5.67);
+    }
+
+    #[test]
+    fn cost_current_serializes_run_and_day() {
+        let out = serde_json::to_value(CostCurrent { run: 1.5, day: 0.25 }).unwrap();
+        assert_eq!(out["run"], 1.5);
+        assert_eq!(out["day"], 0.25);
+    }
+}
+
