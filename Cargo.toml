@@ -52,15 +52,15 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # Direct connections to machines' agents: QUIC with mutually pinned certificates.
 quinn = { version = "0.11", default-features = false, features = ["runtime-tokio", "rustls-ring"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
-rcgen = { version = "0.13", default-features = false, features = ["crypto", "ring"] }
+rcgen = { version = "=0.13.2", default-features = false, features = ["crypto", "ring"] }
 ring = "0.17"
 # Bigger UDP buffers for those connections (macOS's defaults choke a copy).
 socket2 = "0.6"
 mdns-sd = "0.21"
 # Sharing a session by link (src/share): WebRTC data channels, peer to peer
 # with the guest's browser or AndruIDE, introduced through muxin.dev.
-webrtc = { version = "0.20" }
-rtc = { version = "0.20" }
+webrtc = { version = "0.13.0" }
+rtc = { version = "=0.20.2" }
 async-trait = "0.1"
 bytes = "1"
 # Pairing an iPad (src/share/pair.rs): the link as a QR code, in the terminal and the app.
@@ -110,13 +110,13 @@ libc = "0.2"
 # an iPad adding a machine. Exact versions: russh pins release candidates.
 # The agent builds ship gzipped in the iPad app (sessions/agent.rs).
 [target.'cfg(target_os = "ios")'.dependencies]
-russh = { version = "=0.65.0", default-features = false, features = ["ring", "rsa"] }
+russh = { version = "=0.64.0", default-features = false, features = ["ring", "rsa"] }
 russh-sftp = "=3.0.1"
 flate2 = "1"
 
 # The ssh client's tests run here, against a server of russh's own.
 [dev-dependencies]
-russh = { version = "=0.65.0", default-features = false, features = ["ring", "rsa"] }
+russh = { version = "=0.64.0", default-features = false, features = ["ring", "rsa"] }
 russh-sftp = "=3.0.1"
 
 # The icon and name in the Windows executable (build.rs).
