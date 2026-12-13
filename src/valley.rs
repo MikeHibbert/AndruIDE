@@ -1363,6 +1363,19 @@ pub struct CostCurrent {
     pub remaining: Option<f64>,
     #[serde(default)]
     pub today: CostToday,
+    /// Each running run's own dollars, keyed by run id (defaulted, so an
+    /// answer without the map still decodes).
+    #[serde(default)]
+    pub runs: BTreeMap<String, RunCost>,
+}
+
+/// One run's priced cost inside `GET /cost/current`'s per-run map.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct RunCost {
+    #[serde(default)]
+    pub cost_usd: f64,
+    #[serde(default)]
+    pub cost_basis: String,
 }
 
 /// Today's block inside `GET /cost/current`.
