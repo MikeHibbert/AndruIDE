@@ -518,7 +518,6 @@ impl Root {
             item("Copy files between machines…", "folder", None, Run::Do(Command::CopyFiles)),
             item("Go to Overview", "gauge", Some("overview"), Run::Go(Route::Overview)),
             item("Go to Jobs", "workflow", Some("jobs"), Run::Go(Route::Jobs)),
-            item("Go to Workspaces", "layers", Some("workspaces"), Run::Go(Route::Workspaces)),
             item("Go to Campfires", "eye", Some("campfires"), Run::Go(Route::Campfires)),
             item("Go to GitHub", "agent-github", Some("github"), Run::Go(Route::Github)),
             item("Go to Usage", "gauge", Some("usage"), Run::Go(Route::Usage)),

@@ -33,8 +33,6 @@ actions!(
         SyncGitHub,
         ShowOverview,
         ShowJobs,
-        ShowWorkspaces,
-        ShowBoxes,
         ShowGithub,
         ShowUsage,
         ShowRun,
@@ -199,8 +197,6 @@ pub fn menus() -> Vec<Menu> {
                 MenuItem::separator(),
                 MenuItem::action("Overview", ShowOverview),
                 MenuItem::action("Jobs", ShowJobs),
-                MenuItem::action("Torches", ShowBoxes),
-                MenuItem::action("Workspaces", ShowWorkspaces),
                 MenuItem::action("GitHub", ShowGithub),
                 MenuItem::action("Usage", ShowUsage),
                 MenuItem::action("Run on Machines", ShowRun),
@@ -280,10 +276,8 @@ impl Left {
 pub enum Route {
     Overview,
     Jobs,
-    Workspaces,
     Workspace(String),
     /// Tasks agents work on in containers of their own.
-    Boxes,
     /// Look in on the valley's campfires: the campers and what they're up
     /// to (Father's directive, 12 Nov 2026).
     Campfires,
@@ -403,7 +397,6 @@ pub enum Modal {
     Cloud(Entity<super::cloud_dialog::CloudDialog>),
     Vm(Entity<super::vm_dialog::VmDialog>),
     Schedule(Entity<super::schedule_dialog::ScheduleDialog>),
-    NewBox(Entity<super::box_dialog::BoxDialog>),
     Move(Entity<super::move_dialog::MoveDialog>),
     Rename(Entity<RenameDialog>),
     AddDisplay(Entity<AddDisplayDialog>),
@@ -639,10 +632,7 @@ pub struct Root {
     /// which run's verses are shown open; when the list was read.
     pub(super) valley_runs: Option<super::github::Load<Vec<crate::valley::RunSummary>>>,
     pub(super) valley_runs_at: Option<Instant>,
-    /// Andrew's scheduler kicks (GET /schedules), for the Schedules page's
-    /// valley card; the last-words summary is the only history shown.
-    pub(super) valley_scheds: Option<super::github::Load<Vec<crate::valley::ScheduleEntry>>>,
-    pub(super) valley_scheds_at: Option<Instant>,
+
     /// The Valley page's clicked lane chip ("all" included; None = the
     /// running lane, as the page always showed). (Father, 12 Nov 2026.)
     pub(super) valley_lane: Option<String>,
@@ -743,7 +733,6 @@ pub struct Root {
     last_notice: Option<u64>,
     window_active: bool,
     pub(super) ws_ui: WorkspaceUi,
-    pub(super) box_ui: super::boxes::BoxUi,
     /// Sessions being handed to another agent.
     pub(super) handing_off: std::collections::HashSet<String>,
     /// The demo's badge by the name (`badge:off` hides it, for screenshots).
@@ -999,8 +988,6 @@ impl Root {
             run_expanded: None,
             valley_runs: None,
             valley_runs_at: None,
-            valley_scheds: None,
-            valley_scheds_at: None,
             valley_lane: None,
             valley_project: None,
             run_open: None,
@@ -1039,7 +1026,6 @@ impl Root {
             palette: None,
             window_active: false,
             ws_ui: WorkspaceUi::default(),
-            box_ui: super::boxes::BoxUi::default(),
             handing_off: Default::default(),
             demo_badge: true,
             clipboard_seen: ClipboardSeen { count: super::pasteboard_state().map(|s| s.0).unwrap_or(0), ..Default::default() },
@@ -1129,27 +1115,15 @@ impl Root {
         for s in self.snapshot.sessions.iter().filter(|s| !snapshot.sessions.iter().any(|n| n.id == s.id)) {
             self.machine_git.remove(&s.machine_id);
         }
-        // Looking at a session that just closed: back to its machine (a box's: the boxes).
+        // Looking at a session that just closed: back to its machine.
         if let Route::Session(id) = self.route.clone() {
             let gone = !snapshot.sessions.iter().any(|s| s.id == id) && self.snapshot.sessions.iter().any(|s| s.id == id);
             if gone {
                 // In a split: the pane next to it.
                 let next = self.panes.iter().find(|p| p.contains(&id)).and_then(|p| p.ids().into_iter().find(|x| *x != id && snapshot.sessions.iter().any(|s| s.id == *x)).map(str::to_string));
-                let of_box = self.snapshot.sessions.iter().find(|s| s.id == id).and_then(|s| s.box_id.clone());
-                match (next, of_box) {
-                    (Some(next), _) => self.route = Route::Session(next),
-                    (None, Some(b)) => match snapshot.boxes.iter().find(|x| x.id == b) {
-                        // A shell in a box that's still running: back to its agent.
-                        Some(b) if b.state != "paused" && b.session_id.as_ref().is_some_and(|s| *s != id) => self.route = Route::Session(b.session_id.clone().unwrap_or_default()),
-                        // It paused (quiet, or its agent quit).
-                        Some(b) if b.state == "paused" => {
-                            let name = b.name.clone();
-                            self.show(Route::Boxes, cx);
-                            self.notify_user(format!("{name} paused. Resume it to pick up where it left off."), false, cx);
-                        }
-                        _ => self.show(Route::Boxes, cx),
-                    },
-                    (None, None) => self.show(Route::Machine(id.split('/').next().unwrap_or_default().to_string()), cx),
+                match next {
+                    Some(next) => self.route = Route::Session(next),
+                    None => self.show(Route::Machine(id.split('/').next().unwrap_or_default().to_string()), cx),
                 }
                 self.refocus = true;
             }
@@ -1399,10 +1373,7 @@ impl Root {
                     }
                 }
             }
-            "workspaces" => self.navigate(Route::Workspaces, window, cx),
-            "boxes" => self.navigate(Route::Boxes, window, cx),
             "campfires" => self.navigate(Route::Campfires, window, cx),
-            "new-box" => self.show_box_dialog(Default::default(), window, cx),
             "workspace" => self.navigate(Route::Workspace(arg.into()), window, cx),
             "new-workspace" => {
                 self.show_new_workspace(None, window, cx);
@@ -1425,12 +1396,11 @@ impl Root {
                 None => self.show_new_session(Some(arg.to_string()).filter(|a| !a.is_empty()), window, cx),
             },
             // An issue or pull request handed to an agent: "fix:owner/name#12", in a new
-            // workspace "fix-ws:...", or an issue in a box "fix-box:...".
-            "fix" | "fix-ws" | "fix-box" => {
+            // workspace "fix-ws:...".
+            "fix" | "fix-ws" => {
                 if let Some((repo, n)) = arg.split_once('#') {
                     let how = match kind {
                         "fix-ws" => super::github::Handoff::Workspace,
-                        "fix-box" => super::github::Handoff::Box,
                         _ => super::github::Handoff::Session,
                     };
                     self.gh_item_to_agent(repo.to_string(), n.parse().unwrap_or(0), how, window, cx);
@@ -2428,7 +2398,6 @@ impl Root {
             Modal::Cloud(d) => d.read(cx).first_focus(cx),
             Modal::Vm(d) => d.read(cx).first_focus(cx),
             Modal::Schedule(d) => d.read(cx).first_focus(cx),
-            Modal::NewBox(d) => d.read(cx).first_focus(cx),
             Modal::Move(d) => d.read(cx).first_focus(cx),
             Modal::Rename(d) => d.read(cx).first_focus(cx),
             Modal::AddDisplay(d) => d.read(cx).first_focus(cx),
@@ -2459,10 +2428,6 @@ impl Root {
             DialogEvent::ScheduleSaved => {
                 self.notify_user("Scheduled".to_string(), false, cx);
                 self.navigate(Route::Schedules, window, cx);
-            }
-            DialogEvent::BoxStarted(op) => {
-                self.show_operation(*op, cx);
-                self.navigate(Route::Boxes, window, cx);
             }
             DialogEvent::Handoff { session, agent, machine, keep } => {
                 if let Some(a) = crate::fleet::sessions::agent(agent) {
@@ -2995,9 +2960,6 @@ impl Root {
                     .pt(px(6.))
                     .child(self.nav_item("nav-overview", "gauge", kit::tiles::OVERVIEW, "Overview", None, Route::Overview, "overview", cx))
                     .child(self.nav_item("nav-jobs", "workflow", kit::tiles::JOBS, "Jobs", Some(s.counts.queued + s.counts.running), Route::Jobs, "jobs", cx))
-                    // The Torches page is off the nav (Father, 12 Nov 2026:
-                    // work hands to Andrew through the chat, so the page is
-                    // redundant; Route::Boxes stays for deep links).
                     // WHY this sits on its own line (UI scan 12 Dec 2026, F1):
                     // it used to share the comment line above, so the whole
                     // row was commented out and the GitHub page — inbox,
@@ -3089,9 +3051,7 @@ impl Root {
         // While ⌘ is held the count gives way to the shortcut.
         let keys = self.show_keys.then(|| super::shortcuts::label_for(cx, shortcut)).filter(|k| !k.is_empty());
         let count = count.filter(|_| keys.is_none());
-        // Agents' workspaces are listed on the Boxes page, so their pages keep "Boxes" highlighted.
         let active = self.route == route
-            || (route == Route::Boxes && matches!(self.route, Route::Workspaces | Route::Workspace(_)))
             || (route == Route::Github && matches!(self.route, Route::GithubRepo(_) | Route::GithubItem(..)));
         div()
             .id(id)
@@ -4238,8 +4198,6 @@ impl Root {
         match self.route.clone() {
             Route::Overview => self.render_overview(window, cx).into_any_element(),
             Route::Jobs => self.render_jobs(cx).into_any_element(),
-            Route::Workspaces => self.render_workspaces(cx).into_any_element(),
-            Route::Boxes => self.render_boxes(cx).into_any_element(),
             Route::Campfires => self.render_campfires(cx).into_any_element(),
             Route::Workspace(id) => self.render_workspace(&id, cx),
             Route::Activity => self.render_activity(cx).into_any_element(),
@@ -4339,7 +4297,6 @@ impl Render for Root {
             Modal::Cloud(d) => d.clone().into_any_element(),
             Modal::Vm(d) => d.clone().into_any_element(),
             Modal::Schedule(d) => d.clone().into_any_element(),
-            Modal::NewBox(d) => d.clone().into_any_element(),
             Modal::Move(d) => d.clone().into_any_element(),
             Modal::Rename(d) => d.clone().into_any_element(),
             Modal::AddDisplay(d) => d.clone().into_any_element(),
@@ -4361,8 +4318,6 @@ impl Render for Root {
             .on_action(cx.listener(Self::sync_github))
             .on_action(cx.listener(Self::show_overview))
             .on_action(cx.listener(Self::show_jobs))
-            .on_action(cx.listener(|this, _: &ShowWorkspaces, window, cx| this.navigate(Route::Workspaces, window, cx)))
-            .on_action(cx.listener(|this, _: &ShowBoxes, window, cx| this.navigate(Route::Boxes, window, cx)))
             .on_action(cx.listener(|this, _: &ShowGithub, window, cx| this.navigate(Route::Github, window, cx)))
             .on_action(cx.listener(|this, _: &ShowUsage, window, cx| this.navigate(Route::Usage, window, cx)))
             .on_action(cx.listener(|this, _: &ShowRun, window, cx| this.navigate(Route::Run, window, cx)))
@@ -4509,8 +4464,6 @@ fn route_title(s: &Snapshot, route: &Route) -> (Option<&'static str>, String) {
     match route {
         Route::Overview => (None, "Overview".into()),
         Route::Jobs => (None, "Jobs".into()),
-        Route::Workspaces => (Some("Torches"), "Agents' workspaces".into()),
-        Route::Boxes => (None, "Torches".into()),
         Route::Campfires => (None, "Campfires".into()),
         Route::Activity => (None, "Activity".into()),
         Route::Usage => (None, "Usage".into()),

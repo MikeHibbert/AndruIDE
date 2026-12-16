@@ -556,12 +556,6 @@ impl Root {
     }
 
     pub(super) fn confirm_end_session(&mut self, s: &SessionInfo, window: &mut Window, cx: &mut Context<Self>) {
-        // A box's agent: ending it pauses the box, which Resume undoes (a
-        // shell in the box just ends).
-        if let Some(b) = s.box_id.clone().filter(|b| *b == s.name) {
-            self.pause_box(&b, cx);
-            return;
-        }
         let sid = s.id.clone();
         let detail = if s.agent == "shell" || s.agent.is_empty() {
             "The shell and anything still running in it stop.".to_string()
@@ -608,10 +602,6 @@ impl Root {
                     self.refresh_machine_sessions(machine);
                 }
                 return looking(&theme);
-            }
-            // A box's agent isn't running while the box is paused.
-            if let Some(b) = s.boxes.iter().find(|b| id == format!("{}/{}", b.machine_id, b.id)).cloned() {
-                return self.paused_box(&theme, &b, cx);
             }
             return ended(&theme, id, cx);
         };
@@ -679,26 +669,6 @@ impl Root {
                             .items_center()
                             .gap(px(8.))
                             .child(div().text_size(px(14.)).font_weight(FontWeight::SEMIBOLD).text_color(theme.text).child(info.title.clone()))
-                            .when(in_box, |d| {
-                                d.child(
-                                    div()
-                                        .id("session-box-link")
-                                        .flex()
-                                        .items_center()
-                                        .gap(px(4.))
-                                        .px(px(6.))
-                                        .h(px(18.))
-                                        .rounded(crate::ui::kit::corner(4.))
-                                        .bg(theme.accent.opacity(0.12))
-                                        .text_size(px(11.))
-                                        .text_color(theme.text_accent)
-                                        .cursor_pointer()
-                                        .hover(|st| st.bg(theme.accent.opacity(0.2)))
-                                        .child(kit::icon("box", 11., theme.text_accent))
-                                        .child("Box")
-                                        .on_click(cx.listener(|this, _, window, cx| this.navigate(Route::Boxes, window, cx))),
-                                )
-                            }),
                     )
                     // A folder too long to fit goes onto its own line (and wraps at
                     // its slashes) instead of running under the buttons.
