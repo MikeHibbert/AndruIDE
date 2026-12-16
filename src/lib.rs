@@ -21,6 +21,8 @@ pub mod github;
 pub mod mcp;
 pub mod ops;
 pub mod probe;
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+pub mod prune_log;
 #[cfg(feature = "gui")]
 pub mod renamed;
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]

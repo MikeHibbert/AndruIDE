@@ -96,7 +96,7 @@ impl Root {
                 ),
                 Some(Load::Failed(e)) if e == "not-configured" => (
                     section_title(theme, "The valley", None).into_any_element(),
-                    Some(Err("The valley isn't configured in this app yet — Settings › Valley.".to_string())),
+                    Some(Err(crate::valley::NOT_CONFIGURED.to_string())),
                 ),
                 Some(Load::Failed(e)) => (section_title(theme, "The valley", None).into_any_element(), Some(Err(e.clone()))),
                 _ => (section_title(theme, "The valley", None).into_any_element(), None),

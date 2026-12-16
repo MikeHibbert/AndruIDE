@@ -213,18 +213,7 @@ impl Root {
         };
         if failed.as_deref() == Some("not-configured") {
             let theme = cx.theme();
-            return div()
-                .flex()
-                .flex_col()
-                .gap(px(10.0))
-                .child(
-                    card(&theme)
-                        .p(px(14.0))
-                        .child(div().text_size(px(13.0)).text_color(theme.text_muted).child(
-                            "The valley is not configured in this app yet - set it in Settings > Valley.",
-                        )),
-                )
-                .into_any_element();
+            return self.not_configured_card("valley-scene-settings-valley", &theme, cx);
         }
 
         // owned snapshot

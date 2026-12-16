@@ -124,6 +124,9 @@ pub struct SettingsPage {
     andrew_loaded: bool,
     andrew_saving: bool,
     andrew_note: Option<(bool, String)>,
+    /// F11 (docs/ui-scan-20261212.md): the live ceilings as one line on the
+    /// Valley tab, so they can be seen without leaving Settings.
+    levers: Option<Result<String, String>>,
     _tasks: Vec<Task<()>>,
     _subscriptions: Vec<Subscription>,
 }
@@ -239,6 +242,7 @@ impl SettingsPage {
             andrew_loaded: false,
             andrew_saving: false,
             andrew_note: None,
+            levers: None,
             _tasks: vec![updates],
             _subscriptions: subs,
         };
@@ -279,9 +283,50 @@ impl SettingsPage {
                 // Andrew's one-place config: fill the page from his API each
                 // visit (Father 18 Nov 2026: same config page as the webui).
                 self.load_andrew_cfg(cx);
+                self.load_levers(cx);
             }
             cx.notify();
         }
+    }
+
+    /// F11 (docs/ui-scan-20261212.md): reads the live pool, dispatch and
+    /// daily ceilings for the one-line summary on the Valley tab.
+    fn load_levers(&mut self, cx: &mut Context<Self>) {
+        let valley = crate::valley::Valley::from_parts(self.engine.settings().valley.clone());
+        let job = self.engine.runtime().spawn(async move {
+            let pool = valley.pool().await?;
+            let queue = valley.queue_ceiling().await?;
+            let daily = valley.daily_ceiling().await?;
+            Ok::<_, String>((pool, queue, daily))
+        });
+        let task = cx.spawn(async move |this, cx| {
+            let out = match job.await {
+                Ok(Ok((pool, queue, daily))) => {
+                    let ceiling = if daily.ceiling <= 0.0 {
+                        "daily spend ceiling off".to_string()
+                    } else {
+                        format!(
+                            "daily spend ceiling {} {:.2}",
+                            if daily.currency.is_empty() { "$" } else { daily.currency.as_str() },
+                            daily.ceiling
+                        )
+                    };
+                    Ok(format!(
+                        "Live levers: pool {} worker{} · dispatch ceiling {} · {ceiling}",
+                        pool.pool_size,
+                        if pool.pool_size == 1 { "" } else { "s" },
+                        queue.work_queue_ceiling,
+                    ))
+                }
+                Ok(Err(e)) => Err(e),
+                Err(e) => Err(e.to_string()),
+            };
+            let _ = this.update(cx, |this, cx| {
+                this.levers = Some(out);
+                cx.notify()
+            });
+        });
+        self._tasks.push(task);
     }
 
     /// Reads the login's permissions and organizations (fresh from the GitHub
@@ -579,6 +624,11 @@ impl SettingsPage {
                 .child(div().flex_1().text_size(px(13.)).child(label))
                 .child(div().w(px(300.)).flex_none().flex().flex_col().child(input.clone()))
         };
+        let levers_line = match &self.levers {
+            None => "Reading his live levers…".to_string(),
+            Some(Ok(line)) => line.clone(),
+            Some(Err(e)) => format!("Live levers unavailable: {e}"),
+        };
         div()
             .flex()
             .flex_col()
@@ -597,6 +647,14 @@ impl SettingsPage {
                     .child(row("Base URL", &self.valley_url))
                     .child(row("User", &self.valley_user))
                     .child(row("Password", &self.valley_password)),
+            )
+            // F11 (docs/ui-scan-20261212.md): the ceilings are shown here as a
+            // one-line readback so "where is the valley set?" has one answer.
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(theme.text_placeholder)
+                    .child(SharedString::from(levers_line)),
             )
             .child(
                 div()

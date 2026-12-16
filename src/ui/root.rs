@@ -694,6 +694,11 @@ pub struct Root {
     pub(super) acp_status_message: Option<String>,
     pub(super) acp_draft: Option<String>,
     pub(super) andrew_graph: Option<(String, Vec<crate::valley::ChatNode>)>,
+    /// Per-turn facts from the last POST /chat answer: session key ->
+    /// (model, duration_ms, reply trimmed). WHY (F10,
+    /// docs/ui-scan-20261212.md): the chat footer shows model and seconds
+    /// under Andrew's turn; /sessions/{id} does not persist them.
+    pub(super) andrew_turn_facts: std::collections::HashMap<String, (String, u64, String)>,
     /// The conversation's own scroll. WHY (Father, 12 Dec 2026: "it doesnt
     /// scroll the chat"): the chat page stopped scrolling itself so the
     /// composer can stay put, so its last turn scrolls this to the bottom.
@@ -1017,6 +1022,7 @@ impl Root {
             acp_status_message: None,
             acp_draft: None,
             andrew_graph: None,
+            andrew_turn_facts: std::collections::HashMap::new(),
             andrew_talk_scroll: ScrollHandle::new(),
             andrew_mic: None,
             andrew_flight: None,
@@ -1699,6 +1705,33 @@ impl Root {
         if let Some(s) = &self.settings {
             s.update(cx, |s, cx| s.show_tab(tab, cx));
         }
+    }
+
+    /// F12 (docs/ui-scan-20261212.md): the single "not configured" card.
+    /// One wording (`crate::valley::NOT_CONFIGURED`) and one button that
+    /// opens Settings › Valley, so pages never drift into their own phrases
+    /// or dead-end prose again.
+    pub(super) fn not_configured_card(
+        &self,
+        id: &'static str,
+        theme: &super::theme::Theme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        super::kit::card(theme)
+            .p(px(18.))
+            .flex_col()
+            .gap(px(10.))
+            .text_size(px(13.))
+            .text_color(theme.text_muted)
+            .child(crate::valley::NOT_CONFIGURED)
+            .child(
+                Button::new(id, "Open Settings › Valley")
+                    .style(ButtonStyle::Ghost)
+                    .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                        this.open_settings_tab(super::settings::SettingsTab::Valley, window, cx)
+                    })),
+            )
+            .into_any_element()
     }
 
     pub(super) fn run_attention_action(&mut self, action: &Action, window: &mut Window, cx: &mut Context<Self>) {
@@ -2970,7 +3003,10 @@ impl Root {
                     // row was commented out and the GitHub page — inbox,
                     // repos, items — became unreachable, badge and all.
                     .child(self.nav_item("nav-github", "agent-github", super::github::TILE, "GitHub", self.gh.waiting(), Route::Github, "github", cx))
-                    .child(self.nav_item("nav-usage", "gauge", kit::tiles::USAGE, "Usage", None, Route::Usage, "usage", cx))
+                    // WHY the chart glyph (UI scan 12 Dec 2026, F9): Usage
+                    // shared the gauge tile with Overview and Controls, so the
+                    // three rows read as the same destination.
+                    .child(self.nav_item("nav-usage", "chart-column", kit::tiles::USAGE, "Usage", None, Route::Usage, "usage", cx))
                     // The work board is the work board - no bare "Valley"
                     // label, and 'flame' isn't in the bundled icon set so
                     // the row rendered bare (Father 18 Nov 2026 screenshot
@@ -2985,7 +3021,10 @@ impl Root {
                     .child(self.nav_item("nav-teach", "book-open", super::teach::TILE, "Teach", None, Route::Teach, "teach", cx))
                     // Andrew's controls: the levers, the restart and the money
                     // (docs/andruide-status.md item 3, Father 12 Dec 2026).
-                    .child(self.nav_item("nav-controls", "gauge", super::andrew_controls::TILE, "Controls", None, Route::Controls, "controls", cx))
+                    // WHY sliders-horizontal (UI scan 12 Dec 2026, F9): the
+                    // new Controls row took the nearest icon and duplicated
+                    // Overview's gauge; the levers glyph names what it holds.
+                    .child(self.nav_item("nav-controls", "sliders-horizontal", super::andrew_controls::TILE, "Controls", None, Route::Controls, "controls", cx))
                     .child(self.nav_item("nav-scene", "layers", super::valley_scene::TILE, "Valley", None, Route::ValleyScene, "valley-scene", cx))
                     .child(self.nav_item("nav-campfires", "eye", super::campfires::TILE, "Campfires", self.campfires_badge(), Route::Campfires, "campfires", cx))
                     .child(self.nav_item("nav-run", "zap", kit::tiles::RUN, "Run", None, Route::Run, "run", cx))

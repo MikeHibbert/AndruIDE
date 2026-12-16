@@ -236,7 +236,7 @@ impl SettingsPage {
         );
         if !configured {
             body = body.child(
-                card(theme).px(px(14.)).py(px(12.)).child(note(theme, "Andrew's valley isn't configured in this app yet — set it in Settings › Valley.")),
+                card(theme).px(px(14.)).py(px(12.)).child(note(theme, crate::valley::NOT_CONFIGURED)),
             );
             return body;
         }

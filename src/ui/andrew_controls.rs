@@ -355,14 +355,33 @@ impl Root {
                         "His levers, read live from the valley. Each save applies at runtime; each value below is his readback.",
                     )),
             )
-            .child(Button::icon_only("controls-refresh", "refresh-cw").tooltip("Read the levers again").on_click(
-                cx.listener(|this, _, _, cx| {
-                    this.controls_pool_input = None;
-                    this.controls_queue_input = None;
-                    this.controls_daily_input = None;
-                    this.controls_reread(cx);
-                }),
-            ));
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    // F11 (docs/ui-scan-20261212.md): the valley URL and his
+                    // model live in Settings › Valley; link there from here so
+                    // the levers have one obvious setting home beside Controls.
+                    .child(
+                        Button::new("controls-settings-valley", "Settings › Valley")
+                            .style(ButtonStyle::Ghost)
+                            .tooltip("Where the valley URL and his model are set")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.open_settings_tab(super::settings::SettingsTab::Valley, window, cx);
+                            })),
+                    )
+                    .child(
+                        Button::icon_only("controls-refresh", "refresh-cw").tooltip("Read the levers again").on_click(
+                            cx.listener(|this, _, _, cx| {
+                                this.controls_pool_input = None;
+                                this.controls_queue_input = None;
+                                this.controls_daily_input = None;
+                                this.controls_reread(cx);
+                            }),
+                        ),
+                    ),
+            );
 
         let mut body = page("controls-page", &self.page_scroll).child(header);
 

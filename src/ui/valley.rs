@@ -148,7 +148,7 @@ impl Root {
     /// (Father, 18 Nov 2026: "It won't be headless if we have reports on
     /// the UI"). Same windows as the overview strip: 60s fresh, a Failed
     /// read retries after 15s; never two at once.
-    fn maybe_load_rescue_reports(&mut self, cx: &mut Context<Self>) {
+    pub(super) fn maybe_load_rescue_reports(&mut self, cx: &mut Context<Self>) {
         let loading = matches!(self.rescue_reports, Some(Load::Loading));
         let failed = matches!(self.rescue_reports, Some(Load::Failed(_)));
         let window = if failed { 15 } else { 60 };
@@ -189,14 +189,14 @@ impl Root {
     /// Acknowledges one rescue report (Father, 19 Nov 2026: "escalate_human
     /// clearly should allow the user to react to the needs of that") and
     /// reloads the feed so the row shows as seen.
-    fn rescue_ack_report(&mut self, wake_id: String, cx: &mut Context<Self>) {
+    pub(super) fn rescue_ack_report(&mut self, wake_id: String, cx: &mut Context<Self>) {
         let mut cfg = self.engine.settings().valley.clone();
         if let Some(base) = self.valley_view.clone() {
             cfg.base_url = base;
         }
         let valley = Valley::from_parts(cfg);
         if !valley.configured() {
-            self.notify_user("The valley isn't configured.", true, cx);
+            self.notify_user(crate::valley::NOT_CONFIGURED, true, cx);
             return;
         }
         let job = self
@@ -474,7 +474,7 @@ impl Root {
                 let input = join_input.expect("pre-created just above for the not-configured arm");
                 return body
                     .child(card(&theme).p(px(18.)).flex_col().gap(px(10.))
-                        .child(div().text_size(px(13.)).child("The valley isn't configured in this app yet."))
+                        .child(div().text_size(px(13.)).child(crate::valley::NOT_CONFIGURED))
                         .child(div().text_size(px(12.)).text_color(theme.text_muted).child("Paste a valley invite below — the join link or QR the valley shows you — and press Join."))
                         .child(
                             div()
