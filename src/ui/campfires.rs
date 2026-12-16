@@ -95,8 +95,7 @@ impl Root {
             }
             Some(Load::Failed(e)) if e == "not-configured" => {
                 return body
-                    .child(card(&theme).p(px(18.)).flex_col().gap(px(8.)).text_size(px(13.)).text_color(theme.text_muted)
-                        .child("The valley isn't configured in this app yet — Settings › Valley."))
+                    .child(self.not_configured_card("campfires-settings-valley", &theme, cx))
                     .into_any_element();
             }
             Some(Load::Failed(e)) => {

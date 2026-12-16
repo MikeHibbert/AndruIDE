@@ -676,7 +676,6 @@ impl Root {
                 } else {
                     vec![
                         act("Work on it with an agent…", "bot", Action::ItemToAgent(repo.clone(), *number, Handoff::Session)),
-                        act("Hand off in a box…", "box", Action::ItemToAgent(repo.clone(), *number, Handoff::Box)),
                     ]
                 };
                 items.extend([

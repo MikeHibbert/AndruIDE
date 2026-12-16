@@ -7,7 +7,6 @@ use std::time::Instant;
 
 use gpui::{AnyElement, ClipboardItem, Context, Entity, FontWeight, Hsla, MouseButton, SharedString, Window, div, prelude::*, px};
 
-use super::box_dialog::BoxPrefill;
 use super::dialogs::{Prefill, WorkspacePlan};
 use super::format;
 use super::input::{InputEvent, TextInput};
@@ -263,8 +262,6 @@ pub enum Handoff {
     Session,
     /// A session in a new workspace with a fresh clone.
     Workspace,
-    /// A box: an agent that works on it by itself (issues).
-    Box,
 }
 
 impl Root {
@@ -533,9 +530,6 @@ impl Root {
 
     fn gh_to_agent(&mut self, d: &Detail, how: Handoff, window: &mut Window, cx: &mut Context<Self>) {
         let it = &d.item;
-        if how == Handoff::Box {
-            return self.gh_to_box(d, window, cx);
-        }
         let workspace = how == Handoff::Workspace;
         let checkouts_of = |repo: &str| -> Vec<&Checkout> { self.snapshot.checkouts.iter().filter(|c| c.repo.as_deref().is_some_and(|r| r.eq_ignore_ascii_case(repo))).collect() };
         // A pull request is reviewed in its own repository. An issue of one they
@@ -600,13 +594,6 @@ impl Root {
         self.show_new_session_prefilled(machine, cwd, prefill, window, cx);
     }
 
-    /// New box, filled in for an issue: its repository (or the user's fork of
-    /// one they can't push to), a task that says to fix it (the issue's
-    /// description goes along), and a branch named for it.
-    fn gh_to_box(&mut self, d: &Detail, window: &mut Window, cx: &mut Context<Self>) {
-        let fork = self.gh_fork_to_work_in(&d.item.repo);
-        self.show_box_dialog(box_prefill(d, fork.as_deref()), window, cx);
-    }
 
     /// Your repositories, once they've loaded.
     fn gh_my_repos(&self) -> &[Repo] {
@@ -1541,7 +1528,7 @@ impl Root {
         };
         let repo_name = it.repo.clone();
         let (url, url2) = (it.html_url.clone(), it.html_url.clone());
-        let (detail, detail2, detail3, detail4) = (d.clone(), d.clone(), d.clone(), d.clone());
+        let (detail, detail3, detail4) = (d.clone(), d.clone(), d.clone());
         let actions = div()
             .flex()
             .flex_wrap()
@@ -1571,12 +1558,6 @@ impl Root {
                         .style(ButtonStyle::Primary)
                         .tooltip("A session with an agent in a checkout of the repository, to work on it together")
                         .on_click(cx.listener(move |this, _, window, cx| this.gh_to_agent(&detail4, Handoff::Session, window, cx))),
-                )
-                .child(
-                    Button::new("gh-box", "Hand off in a box")
-                        .icon("box")
-                        .tooltip("An agent works on it by itself, in a container on one of your machines, and opens a pull request")
-                        .on_click(cx.listener(move |this, _, window, cx| this.gh_to_agent(&detail2, Handoff::Box, window, cx))),
                 )
             })
             .child(Button::new("gh-open", "Open on GitHub").icon("external-link").on_click(move |_, _, cx| cx.open_url(&url)))
@@ -2030,217 +2011,11 @@ fn inline(text: &str) -> String {
     out
 }
 
-/// New box for an issue: its repository (or `fork`, when that's where the work
-/// has to go), a task to fix it and open a pull request that closes it (its
-/// title and description go along to the agent, unseen), a branch named for it,
-/// and a name like "api #12".
-pub(super) fn box_prefill(d: &Detail, fork: Option<&str>) -> BoxPrefill {
-    let it = &d.item;
-    let body: String = d.body.trim().chars().take(3000).collect();
-    let mut details = format!("#{} {}", it.number, it.title);
-    if !body.is_empty() {
-        details.push_str(&format!("\n\n{body}"));
-    }
-    if let Some(f) = fork {
-        details.push_str(&format!("\n\n{}", fork_note(&it.repo, f)));
-    }
-    let short_repo = it.repo.rsplit('/').next().unwrap_or(&it.repo);
-    BoxPrefill {
-        repo: Some(fork.unwrap_or(&it.repo).to_string()),
-        task: Some(format!("Fix this GitHub issue and open a pull request that closes it: {}", it.html_url)),
-        details: Some(details),
-        name: Some(format!("{short_repo} #{}", it.number)),
-        branch: Some(issue_branch(it.number, &it.title)),
-    }
-}
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    #[test]
-    fn an_issue_fills_in_new_box() {
-        let item = Item {
-            repo: "adibhanna/andruide-handoff-test".into(),
-            number: 1,
-            title: "average() is off by one".into(),
-            pull_request: false,
-            draft: false,
-            state: "open".into(),
-            author: "adibhanna".into(),
-            assignees: Vec::new(),
-            labels: Vec::new(),
-            comments: 0,
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
-            html_url: "https://github.com/adibhanna/andruide-handoff-test/issues/1".into(),
-        };
-        let d = Detail { item, body: "average([2, 4]) returns 4 instead of 3.\n".into(), comments: Vec::new(), pull: None };
-        let p = box_prefill(&d, None);
-        assert_eq!(p.repo.as_deref(), Some("adibhanna/andruide-handoff-test"));
-        assert_eq!(p.task.as_deref(), Some("Fix this GitHub issue and open a pull request that closes it: https://github.com/adibhanna/andruide-handoff-test/issues/1"));
-        assert_eq!(p.details.as_deref(), Some("#1 average() is off by one\n\naverage([2, 4]) returns 4 instead of 3."));
-        assert_eq!(p.name.as_deref(), Some("andruide-handoff-test #1"));
-        assert_eq!(p.branch.as_deref(), Some("issue-1-average-off-by-one"));
-        // What the box's agent is asked: the task, then the issue.
-        let prompt = super::super::box_dialog::prompt_for(p.task.clone().unwrap(), p.details.as_deref());
-        assert_eq!(prompt, format!("{}\n\n{}", p.task.unwrap(), p.details.unwrap()));
-    }
-
-    fn repo(full_name: &str) -> Repo {
-        Repo {
-            full_name: full_name.into(),
-            description: None,
-            private: false,
-            fork: false,
-            archived: false,
-            default_branch: "main".into(),
-            language: None,
-            stars: 0,
-            open_issues: 0,
-            pushed_at: None,
-            html_url: format!("https://github.com/{full_name}"),
-            owner_is_org: false,
-            favorite: false,
-            can_push: true,
-            parent: None,
-        }
-    }
-
-    fn fork(full_name: &str, parent: &str) -> Repo {
-        let parent = crate::github::hub::RepoParent { full_name: parent.into(), private: false, html_url: format!("https://github.com/{parent}"), open_issues: 3 };
-        Repo { fork: true, parent: Some(parent), ..repo(full_name) }
-    }
-
-    /// Each tree as "top: fork, fork".
-    fn shape(repos: &[Repo]) -> Vec<String> {
-        let refs: Vec<&Repo> = repos.iter().collect();
-        repo_trees(&refs).iter().map(|t| format!("{}: {}", t.full_name, t.forks.iter().map(|f| f.full_name.as_str()).collect::<Vec<_>>().join(", "))).collect()
-    }
-
-    #[test]
-    fn a_fork_goes_under_its_upstream() {
-        let repos = [repo("me/app"), fork("me/dutchman", "dutchman-cad/dutchman"), repo("me/blog")];
-        assert_eq!(shape(&repos), ["me/app: ", "dutchman-cad/dutchman: me/dutchman", "me/blog: "]);
-        let refs: Vec<&Repo> = repos.iter().collect();
-        let trees = repo_trees(&refs);
-        // It's reached through the fork: it isn't one of theirs, and it lists where the fork does.
-        assert!(!trees[1].listed);
-        assert_eq!(trees[1].anchor.full_name, "me/dutchman");
-        assert_eq!((trees[0].count(), trees[1].count()), (1, 1));
-    }
-
-    #[test]
-    fn an_upstream_they_have_shows_once_with_its_forks_under_it() {
-        // The fork was pushed more recently, so it comes first; the tree keeps that place.
-        let repos = [fork("me/api", "acme/api"), repo("me/blog"), Repo { owner_is_org: true, ..repo("ACME/api") }];
-        assert_eq!(shape(&repos), ["ACME/api: me/api", "me/blog: "], "named as GitHub spells it in the list");
-        let refs: Vec<&Repo> = repos.iter().collect();
-        let trees = repo_trees(&refs);
-        assert!(trees[0].listed);
-        assert_eq!(trees[0].anchor.full_name, "ACME/api", "it's listed under its own owner, not the fork's");
-        assert_eq!(trees[0].count(), 2);
-    }
-
-    #[test]
-    fn two_forks_of_one_upstream_share_its_row() {
-        let repos = [fork("adibhanna/flathub", "flathub/flathub"), repo("me/app"), fork("ZenNotes/flathub", "flathub/flathub")];
-        assert_eq!(shape(&repos), ["flathub/flathub: adibhanna/flathub, ZenNotes/flathub", "me/app: "]);
-    }
-
-    #[test]
-    fn a_fork_of_a_fork_stays_one_level_deep() {
-        let repos = [fork("me/foo", "team/foo"), fork("team/foo", "up/foo")];
-        assert_eq!(shape(&repos), ["up/foo: me/foo, team/foo"]);
-        let looped = [fork("a/x", "b/x"), fork("b/x", "a/x")];
-        assert_eq!(shape(&looped).len(), 2, "doesn't hang or lose either");
-    }
-
-    #[test]
-    fn a_fork_without_a_named_parent_is_a_plain_row() {
-        let repos = [Repo { fork: true, ..repo("me/secret-fork") }];
-        assert_eq!(shape(&repos), ["me/secret-fork: "]);
-    }
-
-    #[test]
-    fn a_search_shows_the_whole_tree() {
-        let repos = [fork("spuder/dutchman", "dutchman-cad/dutchman")];
-        let refs: Vec<&Repo> = repos.iter().collect();
-        let t = &repo_trees(&refs)[0];
-        assert!(t.matches("") && t.matches("spuder") && t.matches("dutchman-cad"));
-        assert!(!t.matches("other"));
-        assert!(t.has("DUTCHMAN-cad/dutchman") && t.has("spuder/Dutchman") && !t.has("other/dutchman"));
-    }
-
-    #[test]
-    fn favorites_keep_a_tree_together() {
-        let repos = [fork("me/foo", "up/foo"), fork("org/foo", "up/foo"), repo("me/bar")];
-        let refs: Vec<&Repo> = repos.iter().collect();
-        let trees = repo_trees(&refs);
-        let shown = |favorites: &[&str]| -> Vec<String> {
-            let favorites: Vec<String> = favorites.iter().map(|f| f.to_string()).collect();
-            favorite_rows(&trees, &favorites)
-                .iter()
-                .map(|row| match row {
-                    FavoriteRow::Tree(t) => format!("tree {}", t.full_name),
-                    FavoriteRow::Other(f) => format!("other {f}"),
-                })
-                .collect()
-        };
-        // The fork brings its upstream; the upstream brings its forks.
-        assert_eq!(shown(&["me/foo"]), ["tree up/foo"]);
-        assert_eq!(shown(&["up/foo"]), ["tree up/foo"]);
-        // Starred several ways, it still shows once, where it was first starred.
-        assert_eq!(shown(&["me/bar", "org/foo", "up/foo", "me/foo"]), ["tree me/bar", "tree up/foo"]);
-        // Someone else's stays as it was.
-        assert_eq!(shown(&["zed/zed"]), ["other zed/zed"]);
-    }
-
-    #[test]
-    fn an_issue_is_worked_on_where_they_can_push() {
-        let up = "dutchman-cad/dutchman";
-        let mine = fork("spuder/dutchman", up);
-        let org = fork("aorg/dutchman", up);
-        // Only a fork of it: there, their own before an organization's.
-        assert_eq!(fork_to_work_in(up, &[org.clone(), mine.clone()], "spuder"), Some("spuder/dutchman"));
-        assert_eq!(fork_to_work_in(up, &[org], "spuder"), Some("aorg/dutchman"));
-        assert_eq!(fork_to_work_in(&up.to_uppercase(), std::slice::from_ref(&mine), "spuder"), Some("spuder/dutchman"));
-        // They can push to the upstream: there, as before.
-        assert_eq!(fork_to_work_in(up, &[repo(up), mine.clone()], "spuder"), None);
-        // Listed but read-only: the fork.
-        assert_eq!(fork_to_work_in(up, &[Repo { can_push: false, ..repo(up) }, mine.clone()], "spuder"), Some("spuder/dutchman"));
-        // No fork, or one they can't push to or that's archived: nowhere better.
-        assert_eq!(fork_to_work_in(up, &[repo("spuder/other")], "spuder"), None);
-        assert_eq!(fork_to_work_in(up, &[Repo { can_push: false, ..mine.clone() }], "spuder"), None);
-        assert_eq!(fork_to_work_in(up, &[Repo { archived: true, ..mine }], "spuder"), None);
-    }
-
-    #[test]
-    fn a_box_for_an_upstream_issue_starts_from_the_fork() {
-        let item = Item {
-            repo: "dutchman-cad/dutchman".into(),
-            number: 12,
-            title: "Wrong torque".into(),
-            pull_request: false,
-            draft: false,
-            state: "open".into(),
-            author: "someone".into(),
-            assignees: Vec::new(),
-            labels: Vec::new(),
-            comments: 0,
-            created_at: chrono::Utc::now(),
-            updated_at: chrono::Utc::now(),
-            html_url: "https://github.com/dutchman-cad/dutchman/issues/12".into(),
-        };
-        let d = Detail { item, body: String::new(), comments: Vec::new(), pull: None };
-        let p = box_prefill(&d, Some("spuder/dutchman"));
-        assert_eq!(p.repo.as_deref(), Some("spuder/dutchman"));
-        // The issue stays the upstream's, and the agent is told where the pull request goes.
-        assert_eq!(p.task.as_deref(), Some("Fix this GitHub issue and open a pull request that closes it: https://github.com/dutchman-cad/dutchman/issues/12"));
-        assert_eq!(p.name.as_deref(), Some("dutchman #12"));
-        let details = p.details.unwrap();
-        assert!(details.contains("gh pr create --repo dutchman-cad/dutchman --head spuder:<branch>"), "{details}");
-    }
 
     #[test]
     fn shortens_titles_at_words() {

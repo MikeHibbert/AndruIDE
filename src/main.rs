@@ -14,6 +14,8 @@ mod instance;
 mod mcp;
 mod ops;
 mod probe;
+#[cfg_attr(not(feature = "gui"), allow(dead_code))]
+mod prune_log;
 #[cfg(feature = "gui")]
 mod renamed;
 #[cfg_attr(not(feature = "gui"), allow(dead_code))]

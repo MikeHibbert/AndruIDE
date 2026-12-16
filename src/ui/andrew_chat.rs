@@ -215,6 +215,14 @@ impl Root {
                         if !out.graph().is_empty() {
                             this.andrew_graph = Some((done_key.clone(), out.graph().to_vec()));
                         }
+                        if let (Some(model), Some(ms)) = (out.model.as_ref(), out.duration_ms) {
+                            if !model.is_empty() {
+                                this.andrew_turn_facts.insert(
+                                    done_key.clone(),
+                                    (model.clone(), ms, out.reply.trim().to_string()),
+                                );
+                            }
+                        }
                         this.notify_user(
                             if this.andrew_chat_exec { "Execute turn finished." } else { "Andrew answered." },
                             false,
@@ -378,6 +386,7 @@ impl Root {
         let list = self.render_andrew_session_list(&theme, key, cx);
         // The left column: the transcript, then the composer.
         let picked = self.andrew_read.clone().unwrap_or_else(|| key.to_string());
+        let turn_fact = self.andrew_turn_facts.get(&picked).cloned();
         let transcript = match self.andrew_talks.get(&picked) {
             None | Some(Load::Loading) => card(&theme)
                 .mx(px(4.))
@@ -392,9 +401,7 @@ impl Root {
             Some(Load::Failed(e)) if e == "not-configured" => card(&theme)
                 .mx(px(4.))
                 .p(px(12.))
-                .text_size(px(13.))
-                .text_color(theme.text_placeholder)
-                .child("Andrew has no valley to talk through yet — set it in Settings › Valley."),
+                .child(self.not_configured_card("andrew-chat-settings-valley", &theme, cx)),
             Some(Load::Failed(e)) => {
                 let key_for_retry = picked.clone();
                 let error_text = e.clone();
@@ -415,7 +422,9 @@ impl Root {
             }
             Some(Load::Ready(read)) => {
                 let mut rows: Vec<AnyElement> = Vec::new();
-                for turn in &read.messages {
+                let last_assistant =
+                    read.messages.iter().rposition(|t| t.role == "assistant");
+                for (idx, turn) in read.messages.iter().enumerate() {
                     let who: String = if turn.role == "assistant" {
                         "Andrew".to_string()
                     } else if turn.role == "user" {
@@ -429,6 +438,28 @@ impl Root {
                         (theme.text, theme.text)
                     } else {
                         (theme.text_placeholder, theme.text)
+                    };
+                    // One-line footer under Andrew's newest turn with the
+                    // model and seconds POST /chat just reported. WHY (F10,
+                    // docs/ui-scan-20261212.md): per-turn facts were sent by
+                    // the valley and never shown. Only the turn just sent
+                    // carries them; older turns keep what the store kept.
+                    let footer = if Some(idx) == last_assistant {
+                        match &turn_fact {
+                            Some((model, ms, reply)) if reply.as_str() == turn.content.trim() => {
+                                Some(
+                                    div()
+                                        .text_size(px(11.))
+                                        .font_family(mono_font())
+                                        .text_color(theme.text_placeholder)
+                                        .child(format!("{} · {:.1}s", model, *ms as f64 / 1000.0))
+                                        .into_any_element(),
+                                )
+                            }
+                            _ => None,
+                        }
+                    } else {
+                        None
                     };
                     rows.push(
                         div()
@@ -452,6 +483,7 @@ impl Root {
                                             .to_string(),
                                     ),
                             )
+                            .children(footer)
                             .into_any_element(),
                     );
                 }
@@ -685,9 +717,7 @@ impl Root {
                     div()
                         .text_size(px(12.5))
                         .text_color(theme.text_placeholder)
-                        .child(
-                            "Andrew has no valley to talk through yet — set it in Settings › Valley.",
-                        )
+                        .child(crate::valley::NOT_CONFIGURED)
                         .into_any_element(),
                 );
             }

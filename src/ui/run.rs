@@ -392,7 +392,7 @@ impl Root {
         let (note, groups): (Option<String>, Vec<(String, Vec<&RunSummary>)>) = match &self.valley_runs {
             None | Some(Load::Loading) => (Some("Checking the campfire…".into()), Vec::new()),
             Some(Load::Failed(e)) if e == "not-configured" => {
-                (Some("The valley isn't configured — Settings › Valley.".into()), Vec::new())
+                (Some(crate::valley::NOT_CONFIGURED.into()), Vec::new())
             }
             Some(Load::Failed(e)) => (Some(format!("The campfire is out of reach: {e}")), Vec::new()),
             Some(Load::Ready(runs)) if runs.is_empty() => {

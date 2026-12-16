@@ -229,6 +229,16 @@ impl Root {
                     .gap(px(4.))
                     .child(div().text_size(px(22.)).font_weight(FontWeight::SEMIBOLD).child("Triage"))
                     .child(
+                        // WHY this line (UI scan 12 Dec 2026, F4): Triage and
+                        // Teach both list failures; the line and the Teach
+                        // button say which page does what before you click.
+                        div()
+                            .text_size(px(13.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme.text)
+                            .child("Take an action now."),
+                    )
+                    .child(
                         div()
                             .text_size(px(13.))
                             .text_color(theme.text_muted)
@@ -240,6 +250,14 @@ impl Root {
                     .flex()
                     .items_center()
                     .gap(px(8.))
+                    .child(
+                        Button::new("triage-open-teach", "Teach a belief")
+                            .style(ButtonStyle::Ghost)
+                            .tooltip("Change what he believes, so it does not happen again")
+                            .on_click(cx.listener(|this, _, window, cx| {
+                                this.navigate(Route::Teach, window, cx);
+                            })),
+                    )
                     .child(Button::icon_only("triage-refresh", "refresh-cw").tooltip("Read the board and the runs again").on_click(cx.listener(
                         |this, _, _, cx| {
                             this.valley_data = None;
@@ -738,7 +756,7 @@ impl Root {
         out
     }
 
-    fn armed_for(&self, item_id: &str) -> bool {
+    pub(super) fn armed_for(&self, item_id: &str) -> bool {
         is_armed(&self.triage_armed, item_id)
     }
 
@@ -791,7 +809,7 @@ impl Root {
 
     /// Retry asks the preflight, reports its verdict, and only sends on a
     /// second press inside a minute.
-    fn triage_retry(&mut self, item_id: String, cx: &mut Context<Self>) {
+    pub(super) fn triage_retry(&mut self, item_id: String, cx: &mut Context<Self>) {
         let valley = self.valley_client();
         let requested = item_id.clone();
         let job = self.engine.runtime().spawn(async move { valley.run_preflight(&item_id).await });

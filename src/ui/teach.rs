@@ -372,6 +372,15 @@ impl Root {
                     .font_weight(FontWeight::MEDIUM)
                     .child("Steer the belief, not just the queue"),
             )
+            // WHY (UI scan 12 Dec 2026, F4): Triage and Teach both list
+            // failures; this one line names what belongs on this page.
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.text)
+                    .child("Change what he believes, so it does not happen again."),
+            )
             .child(
                 div()
                     .text_size(px(12.5))

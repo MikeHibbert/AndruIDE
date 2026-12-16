@@ -1,6 +1,6 @@
 //! Machine and runner pages, where runners are installed and controlled.
 
-use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px};
+use gpui::{AnyElement, Context, Div, FontWeight, SharedString, div, prelude::*, px};
 
 use super::format;
 use super::kit::{self, Button, ButtonStyle, card, chip, icon, kv, meter, pill, section_title};
@@ -312,7 +312,8 @@ impl Root {
 
         // Being unreachable has its own card above.
         let diags: Vec<Diagnostic> = m.diagnostics.iter().filter(|d| d.code != "unreachable").cloned().collect();
-        body = body.child(diagnostics_section(&theme, &diags, &m.ignored_warnings, &s, &m.id, cx));
+        let prune = m.local.then(crate::prune_log::PruneReport::load).flatten();
+        body = body.child(diagnostics_section(&theme, &diags, &m.ignored_warnings, &s, &m.id, prune.as_ref(), cx));
         if !m.host.is_empty() {
             body = body.child(self.machine_workspaces(&theme, &s, &m, cx));
         }
@@ -652,7 +653,7 @@ impl Root {
 
         let diags: Vec<Diagnostic> =
             machine.iter().flat_map(|m| m.diagnostics.iter()).filter(|d| d.runner_id.as_deref() == Some(id)).cloned().collect();
-        body = body.child(diagnostics_section(&theme, &diags, &[], &s, r.machine_id.as_deref().unwrap_or_default(), cx));
+        body = body.child(diagnostics_section(&theme, &diags, &[], &s, r.machine_id.as_deref().unwrap_or_default(), None, cx));
         let rid = r.id.clone();
         body = body.child(self.operations_section(&theme, &s, move |o| o.runner_id.as_deref() == Some(&rid), cx));
         body.into_any_element()
@@ -703,9 +704,18 @@ pub(super) fn op_status_icon(theme: &Theme, o: &Operation) -> AnyElement {
     }
 }
 
-/// A machine's or runner's diagnostics, and (on a machine's page) the warnings
-/// it was told to ignore, each with a button to show it again.
-fn diagnostics_section(theme: &Theme, diags: &[Diagnostic], ignored: &[String], s: &Snapshot, machine: &str, cx: &mut Context<Root>) -> AnyElement {
+/// A machine's or runner's diagnostics, and (on a machine's page) the last
+/// result of the parent repo's nightly workspace prune and the warnings it
+/// was told to ignore, each with a button to show it again.
+fn diagnostics_section(
+    theme: &Theme,
+    diags: &[Diagnostic],
+    ignored: &[String],
+    s: &Snapshot,
+    machine: &str,
+    prune: Option<&crate::prune_log::PruneReport>,
+    cx: &mut Context<Root>,
+) -> AnyElement {
     // What changes the machine waits for what's already changing it; opening a page doesn't.
     let busy = s.operations.iter().any(|o| o.status == "running" && o.machine_id.as_deref() == Some(machine) && o.kind != "logs");
     let rows: Vec<AnyElement> = diags
@@ -751,12 +761,101 @@ fn diagnostics_section(theme: &Theme, diags: &[Diagnostic], ignored: &[String], 
                 .into_any_element()
         })
         .collect();
+    let prune_block: Option<Div> = prune.map(|report| {
+        let (line, color, icon_name) = if let Some(reason) = &report.failure {
+            (format!("Last prune failed: {reason}"), theme.warning, "triangle-alert")
+        } else {
+            let mut line = match report.freed() {
+                Some(freed) => format!("Last prune freed {} ({})", format::bytes(freed), report.timestamp),
+                None => format!("Last prune ran at {}", report.timestamp),
+            };
+            if let Some(reclaimed) = report.reclaimed.filter(|bytes| *bytes > 0) {
+                line.push_str(&format!(" · Docker cache reclaimed {}", format::bytes(reclaimed)));
+            }
+            (line, theme.text, "rotate-ccw")
+        };
+        let mut block = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.))
+            .px(px(14.))
+            .py(px(10.))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .text_size(px(11.5))
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.text_muted)
+                    .child(icon("rotate-ccw", 12., theme.text_muted))
+                    .child("Workspace prune"),
+            )
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .gap(px(6.))
+                    .text_size(px(12.))
+                    .text_color(color)
+                    .child(div().flex_none().pt(px(1.)).child(icon(icon_name, 13., color)))
+                    .child(div().flex_1().min_w(px(0.)).child(line)),
+            );
+        if report.folders.is_empty() {
+            block = block.child(
+                div()
+                    .text_size(px(11.5))
+                    .text_color(theme.text_placeholder)
+                    .child("No folder sizes recorded yet — the next nightly prune lists the three biggest."),
+            );
+        } else {
+            block = block.child(div().flex().flex_col().gap(px(3.)).children(report.folders.iter().take(3).map(|folder| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .child(
+                        div()
+                            .flex_none()
+                            .w(px(72.))
+                            .text_size(px(11.5))
+                            .font_family(mono_font())
+                            .text_color(theme.text_muted)
+                            .child(format::bytes(folder.bytes)),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .truncate()
+                            .text_size(px(11.5))
+                            .font_family(mono_font())
+                            .text_color(theme.text)
+                            .child(folder.path.clone()),
+                    )
+            })));
+        }
+        block
+    });
+    let mut diag_card = card(theme);
+    if let Some(block) = prune_block {
+        diag_card = diag_card.child(block.when(!rows.is_empty(), |d| d.border_b_1().border_color(theme.border_variant)));
+        diag_card = if rows.is_empty() {
+            diag_card.child(kit::empty_state(theme, "circle-check", "No warnings."))
+        } else {
+            diag_card.children(rows)
+        };
+    } else {
+        diag_card = diag_card
+            .when(rows.is_empty(), |d| d.child(kit::empty_state(theme, "circle-check", "No warnings.")))
+            .children(rows);
+    }
     div()
         .flex()
         .flex_col()
         .gap(px(10.))
         .child(section_title(theme, "Diagnostics", Some(diags.len())))
-        .child(card(theme).when(rows.is_empty(), |d| d.child(kit::empty_state(theme, "circle-check", "No warnings."))).children(rows))
+        .child(diag_card)
         .children((!ignored.is_empty()).then(|| {
             div().flex().flex_wrap().items_center().gap(px(6.)).text_size(px(12.)).text_color(theme.text_muted).child("Ignored:").children(ignored.iter().enumerate().map(|(n, code)| {
                 let (code, machine) = (code.clone(), machine.to_string());

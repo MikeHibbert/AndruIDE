@@ -61,6 +61,7 @@ impl Root {
         // at-a-glance stats on the overview strip).
         self.maybe_load_runs(cx);
         self.maybe_load_work_stats(cx);
+        self.maybe_load_rescue_reports(cx);
         let theme = cx.theme();
         let s = self.snapshot.clone();
         let content_width = f32::from(window.viewport_size().width) - self.sidebar_width - PAGE_PADDING * 2.;
@@ -206,9 +207,12 @@ impl Root {
         let board: &[crate::valley::WorkItem] = items
             .map(|v| v.as_slice())
             .unwrap_or(&empty_board);
-        let attention = runs
-            .map(|r| self.overview_needs_you(theme, r, board, cx))
-            .unwrap_or_else(|| div().into_any_element());
+        let empty_receipts: Vec<crate::valley::RescueReceipt> = Vec::new();
+        let receipts: &[crate::valley::RescueReceipt] = match &self.rescue_reports {
+            Some(Load::Ready(r)) => r.receipts.as_slice(),
+            _ => &empty_receipts,
+        };
+        let attention = self.overview_needs_you(theme, runs.map(Vec::as_slice).unwrap_or(&[]), board, receipts, cx);
         div()
             .flex()
             .flex_col()
@@ -272,13 +276,21 @@ impl Root {
         theme: &Theme,
         runs: &[crate::valley::RunSummary],
         items: &[crate::valley::WorkItem],
+        receipts: &[crate::valley::RescueReceipt],
         cx: &mut Context<Self>,
     ) -> AnyElement {
+        const NOTE_SECS: u64 = 45;
         let waiting: Vec<&crate::valley::RunSummary> =
             runs.iter().filter(|r| r.status == "waiting_checkpoint").collect();
         let blocked: Vec<&crate::valley::WorkItem> =
             items.iter().filter(|i| i.status == "blocked").collect();
-        if waiting.is_empty() && blocked.is_empty() {
+        let failed: Vec<&crate::valley::WorkItem> =
+            items.iter().filter(|i| i.status == "failed").collect();
+        let rescues: Vec<&crate::valley::RescueReceipt> = receipts
+            .iter()
+            .filter(|r| r.acked != Some(true) && !r.wake_id.trim().is_empty())
+            .collect();
+        if waiting.is_empty() && blocked.is_empty() && failed.is_empty() && rescues.is_empty() {
             return div().into_any_element();
         }
         let mut card = card(&theme)
@@ -289,7 +301,7 @@ impl Root {
             .border_1()
             .border_color(theme.accent);
         if !waiting.is_empty() {
-            let rows = waiting.iter().take(3).map(|run| {
+            let rows = waiting.iter().take(3).enumerate().map(|(n, run)| {
                 let ask = run
                     .waiting_ask()
                     .map(|a| a.question.trim().to_string())
@@ -297,6 +309,7 @@ impl Root {
                     .unwrap_or_else(|| "Waiting on your answer.".to_string());
                 let camper = run.camper().to_string();
                 let camper = if camper.is_empty() { "valley".into() } else { camper };
+                let key = if run.id.trim().is_empty() { format!("row-{n}") } else { run.id.clone() };
                 div()
                     .flex()
                     .items_center()
@@ -321,6 +334,16 @@ impl Root {
                             .text_color(theme.text_placeholder)
                             .child(camper),
                     )
+                    .child(
+                        Button::new(SharedString::from(format!("ov-answer-{key}")), "Open checkpoint")
+                            .style(ButtonStyle::Primary)
+                            .tooltip("Open the checkpoint to answer")
+                            .on_click(cx.listener(
+                                |this: &mut Root, _: &gpui::ClickEvent, window: &mut Window, cx: &mut Context<Root>| {
+                                    this.navigate(Route::Campfires, window, cx)
+                                },
+                            )),
+                    )
             });
             card = card
                 .child(
@@ -334,11 +357,7 @@ impl Root {
                                 .text_size(px(12.5))
                                 .font_weight(FontWeight::MEDIUM)
                                 .text_color(theme.accent)
-                                .child(format!(
-                                    "{} need{} you — open Campfires to answer",
-                                    waiting.len(),
-                                    if waiting.len() == 1 { "s" } else { "" }
-                                )),
+                                .child(format!("{} waiting on your answer", waiting.len())),
                         ),
                 )
                 .children(rows);
@@ -404,11 +423,138 @@ impl Root {
                 )
                 .children(rows);
         }
+        if !failed.is_empty() {
+            let rows = failed.iter().take(3).map(|item| {
+                let id = item.id.clone();
+                let armed = self.armed_for(&id);
+                div()
+                    .id(SharedString::from(format!("ov-failed-{}", item.id)))
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .min_w(px(0.))
+                    .child(kit::icon("circle-x", 11., theme.error))
+                    .child(
+                        div()
+                            .flex_none()
+                            .max_w(px(140.))
+                            .truncate()
+                            .text_size(px(11.5))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_color(theme.text)
+                            .child(item.title.clone()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .truncate()
+                            .text_size(px(11.5))
+                            .text_color(theme.text_muted)
+                            .child(item.id.clone()),
+                    )
+                    .child(
+                        Button::new(
+                            SharedString::from(format!("ov-retry-{}", item.id)),
+                            if armed { "Confirm retry" } else { "Retry" },
+                        )
+                        .style(if armed { ButtonStyle::Primary } else { ButtonStyle::Outlined })
+                        .tooltip("Ask the valley to retry this item")
+                        .on_click(cx.listener(move |this, _, _, cx| this.triage_retry(id.clone(), cx))),
+                    )
+            });
+            card = card
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(kit::icon("circle-x", 12., theme.error))
+                        .child(
+                            div()
+                                .text_size(px(12.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme.error)
+                                .child(format!("{} failed — retry inline", failed.len())),
+                        ),
+                )
+                .children(rows);
+        }
+        if !rescues.is_empty() {
+            let rows = rescues.iter().take(3).map(|r| {
+                let wake_id = r.wake_id.clone();
+                let text = {
+                    let p = r.proposal.trim();
+                    if p.is_empty() { r.speak_to_andrew.trim() } else { p }
+                };
+                let text = if text.is_empty() { "The rescue agent flagged a failure." } else { text };
+                let mut row = div()
+                    .flex()
+                    .items_center()
+                    .gap(px(8.))
+                    .min_w(px(0.))
+                    .child(kit::icon("triangle-alert", 11., theme.warning))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.))
+                            .truncate()
+                            .text_size(px(11.5))
+                            .text_color(theme.text_muted)
+                            .child(text.to_string()),
+                    );
+                if !r.item_id.trim().is_empty() {
+                    row = row.child(
+                        div()
+                            .flex_none()
+                            .text_size(px(10.5))
+                            .text_color(theme.text_placeholder)
+                            .child(r.item_id.clone()),
+                    );
+                }
+                row.child(
+                    Button::new(SharedString::from(format!("ov-rescue-ack-{wake_id}")), "Acknowledge")
+                        .style(ButtonStyle::Primary)
+                        .tooltip("Mark this rescue report as seen")
+                        .on_click(cx.listener(move |this, _, _, cx| this.rescue_ack_report(wake_id.clone(), cx))),
+                )
+            });
+            card = card
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(kit::icon("triangle-alert", 12., theme.warning))
+                        .child(
+                            div()
+                                .text_size(px(12.5))
+                                .font_weight(FontWeight::MEDIUM)
+                                .text_color(theme.warning)
+                                .child(format!(
+                                    "{} rescue report{} to acknowledge",
+                                    rescues.len(),
+                                    if rescues.len() == 1 { "" } else { "s" }
+                                )),
+                        ),
+                )
+                .children(rows);
+        }
+        if let Some((text, error, at)) = &self.triage_note {
+            if at.elapsed().as_secs() < NOTE_SECS {
+                card = card.child(
+                    div()
+                        .text_size(px(11.5))
+                        .text_color(if *error { theme.error } else { theme.text_muted })
+                        .child(text.clone()),
+                );
+            }
+        }
         let mut footer = div().flex().justify_end().gap(px(8.));
         if !waiting.is_empty() {
             footer = footer.child(
                 Button::new("ov-needyou-open", "Open Campfires")
-                    .style(ButtonStyle::Primary)
+                    .style(ButtonStyle::Outlined)
                     .tooltip("Answer the torches that wait")
                     .on_click(cx.listener(
                         |this: &mut Root, _: &gpui::ClickEvent, window: &mut Window, cx: &mut Context<Root>| {
@@ -424,6 +570,17 @@ impl Root {
                     .on_click(cx.listener(
                         |this: &mut Root, _: &gpui::ClickEvent, window: &mut Window, cx: &mut Context<Root>| {
                             this.navigate(Route::Valley, window, cx)
+                        },
+                    )),
+            );
+        }
+        if !failed.is_empty() || !rescues.is_empty() {
+            footer = footer.child(
+                Button::new("ov-attention-triage", "Open Triage")
+                    .tooltip("Retry, evidence and rescue reports")
+                    .on_click(cx.listener(
+                        |this: &mut Root, _: &gpui::ClickEvent, window: &mut Window, cx: &mut Context<Root>| {
+                            this.navigate(Route::Triage, window, cx)
                         },
                     )),
             );

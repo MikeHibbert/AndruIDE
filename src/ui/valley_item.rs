@@ -106,7 +106,7 @@ impl Root {
         }
         let valley = Valley::from_parts(cfg);
         if !valley.configured() {
-            self.notify_user("The valley isn't configured - set it in Settings > Valley.", true, cx);
+            self.notify_user(crate::valley::NOT_CONFIGURED, true, cx);
             return;
         }
         let key = id.clone();
@@ -267,10 +267,7 @@ impl Root {
             let body = page("valley-item-page", &self.page_scroll).child(back);
             return match self.valley_items.get(id) {
                 Some(Load::Failed(e)) if e == "not-configured" => body
-                    .child(
-                        card(&theme).p(px(18.)).text_size(px(13.)).text_color(theme.text_muted)
-                            .child("The valley isn't configured in this app yet — Settings › Valley."),
-                    )
+                    .child(self.not_configured_card("valley-item-settings-valley", &theme, cx))
                     .into_any_element(),
                 Some(Load::Failed(e)) => body
                     .child(
@@ -561,7 +558,7 @@ impl Root {
             } else if matches!(self.valley_talks.get(&run_id), Some(Load::Failed(_))) {
                 let msg = match self.valley_talks.get(&run_id) {
                     Some(Load::Failed(e)) if e == "not-configured" => {
-                        "The valley isn't configured yet.".to_string()
+                        crate::valley::NOT_CONFIGURED.to_string()
                     }
                     Some(Load::Failed(e)) => e.clone(),
                     _ => String::new(),

@@ -9,7 +9,7 @@ use super::root::{
     AddMachine, CheckNow, ClosePane, CommandPalette, EndSession, FocusFilter, GoBack, GoForward, GoToMachine1, GoToMachine2, GoToMachine3, GoToMachine4, GoToMachine5,
     GoToMachine6, GoToMachine7, GoToMachine8, GoToMachine9, GoToSession1, GoToSession2, GoToSession3, GoToSession4, GoToSession5, GoToSession6, GoToSession7,
     GoToSession8, GoToSession9, NewSession, NextAgent, NextPane, NextSession, OpenSettings, PreviousAgent, PreviousPane, PreviousSession, RenameShown, ShowGithub,
-    ShowJobs, ShowRun, ShowSchedules, ShowUsage, ShowOverview, ShowWorkspaces, ShowBoxes, SplitDown, SplitRight, SyncGitHub, QuickOpen, ToggleActivity, ToggleSidebar,
+    ShowJobs, ShowRun, ShowSchedules, ShowUsage, ShowOverview, SplitDown, SplitRight, SyncGitHub, QuickOpen, ToggleActivity, ToggleSidebar,
     ZoomPane,
 };
 use super::theme::Appearance;
@@ -41,12 +41,10 @@ pub const ALL: &[Shortcut] = &[
     shortcut!("commands", "Command palette", "secondary-shift-p", CommandPalette),
     shortcut!("overview", "Overview", page("ctrl-1", "alt-1"), ShowOverview),
     shortcut!("jobs", "Jobs", page("ctrl-2", "alt-2"), ShowJobs),
-    shortcut!("boxes", "Torches", page("ctrl-3", "alt-3"), ShowBoxes),
     shortcut!("github", "GitHub", page("ctrl-4", "alt-4"), ShowGithub),
     shortcut!("usage", "Usage", page("ctrl-5", "alt-5"), ShowUsage),
     shortcut!("run", "Run on machines", page("ctrl-6", "alt-6"), ShowRun),
     shortcut!("schedules", "Schedules", page("ctrl-7", "alt-7"), ShowSchedules),
-    shortcut!("workspaces", "Agents' workspaces", "", ShowWorkspaces),
     shortcut!("activity", "Activity", "secondary-j", ToggleActivity),
     shortcut!("settings", "Settings", "secondary-,", OpenSettings),
     shortcut!("check", "Refresh all machines", "secondary-r", CheckNow),
@@ -203,7 +201,6 @@ const HERDR_MAC: &[(&str, &str)] = &[
     // ⌃1…⌃9 are herdr's spaces (our machines); the pages move to ⌥⌘.
     ("overview", "alt-cmd-1"),
     ("jobs", "alt-cmd-2"),
-    ("boxes", "alt-cmd-3"),
     ("github", "alt-cmd-4"),
     ("usage", "alt-cmd-5"),
     ("run", "alt-cmd-6"),
@@ -238,7 +235,6 @@ const HERDR_OTHER: &[(&str, &str)] = &[
     // Alt+1…9 are herdr's spaces (our machines); the pages move to Ctrl+Alt.
     ("overview", "ctrl-alt-1"),
     ("jobs", "ctrl-alt-2"),
-    ("boxes", "ctrl-alt-3"),
     ("github", "ctrl-alt-4"),
     ("usage", "ctrl-alt-5"),
     ("run", "ctrl-alt-6"),
@@ -357,7 +353,6 @@ pub fn terminal_ctrl_keys(cx: &App) -> Vec<String> {
 pub fn apply(cx: &mut App) {
     cx.clear_key_bindings();
     super::input::bind_keys(cx);
-    super::box_dialog::bind_keys(cx);
     super::terminal::bind_keys(cx);
     super::desktop::bind_keys(cx);
     super::root::bind_keys(cx);

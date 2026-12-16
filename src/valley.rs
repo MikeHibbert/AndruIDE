@@ -17,6 +17,11 @@ use std::collections::BTreeMap;
 
 use serde::{Deserialize, Serialize};
 
+/// One wording for every "valley is not configured" state. WHY (F12,
+/// docs/ui-scan-20261212.md): the app had three different wordings across
+/// pages and toasts; the helper card and toasts all read this constant.
+pub const NOT_CONFIGURED: &str = "The valley isn't configured in this app yet.";
+
 /// One item on Andrew's work board, as `GET /work` reports it.
 #[derive(Debug, Clone, Deserialize)]
 pub struct WorkItem {
@@ -496,7 +501,7 @@ impl Valley {
     /// One chat turn on the wire, whichever lane built it.
     async fn post_chat(&self, body: ChatIn) -> Result<ChatOut, String> {
         if !self.configured() {
-            return Err("The valley isn't configured — set it in Settings → Valley.".into());
+            return Err(NOT_CONFIGURED.into());
         }
         let request = body;
         let mut url = self.url_for("/chat");
@@ -527,7 +532,7 @@ impl Valley {
     /// chats) with its verses — what the campfire is doing right now.
     pub async fn runs(&self) -> Result<Vec<RunSummary>, String> {
         if !self.configured() {
-            return Err("The valley isn't configured — set it in Settings › Valley.".into());
+            return Err(NOT_CONFIGURED.into());
         }
         // lite=1 asks the valley to strip the verse result/intent and
         // report/inputs from the list read (depth stays on /kumbayas/runs/{id}).
@@ -551,7 +556,7 @@ impl Valley {
     /// never the heavy board read - that stays on the Valley page.
     pub async fn work_stats(&self) -> Result<WorkStats, String> {
         if !self.configured() {
-            return Err("The valley isn't configured - set it in Settings > Valley.".into());
+            return Err(NOT_CONFIGURED.into());
         }
         let resp = self
             .get("/work/stats")
@@ -574,7 +579,7 @@ impl Valley {
     /// Live capacity: the pool, the slots, and today's burn with its basis.
     pub async fn live_capacity(&self) -> Result<LiveCapacity, String> {
         if !self.configured() {
-            return Err("The valley isn't configured - set it in Settings > Valley.".into());
+            return Err(NOT_CONFIGURED.into());
         }
         let resp = self
             .get("/work/live-capacity")
@@ -590,7 +595,7 @@ impl Valley {
     /// drain and pause, so the command bar asks this first and acts second).
     pub async fn run_preflight(&self, item_id: &str) -> Result<RunPreflight, String> {
         if !self.configured() {
-            return Err("The valley isn't configured - set it in Settings > Valley.".into());
+            return Err(NOT_CONFIGURED.into());
         }
         let resp = self
             .get(&format!("/work/{item_id}/run-preflight"))
@@ -606,7 +611,7 @@ impl Valley {
     /// itself, and never this app guessing).
     pub async fn run_health(&self, run_id: &str) -> Result<RunHealth, String> {
         if !self.configured() {
-            return Err("The valley isn't configured - set it in Settings > Valley.".into());
+            return Err(NOT_CONFIGURED.into());
         }
         let resp = self
             .get(&format!("/kumbayas/runs/{run_id}/health"))
@@ -632,7 +637,7 @@ impl Valley {
     /// read the evidence and wants the item back in the queue.
     pub async fn requeue_item(&self, item_id: &str, note: &str) -> Result<ItemDetail, String> {
         if !self.configured() {
-            return Err("The valley isn't configured - set it in Settings > Valley.".into());
+            return Err(NOT_CONFIGURED.into());
         }
         let body = serde_json::json!({ "status": "pending", "note": note });
         let mut url = self.url_for(&format!("/work/{item_id}"));
@@ -662,7 +667,7 @@ impl Valley {
     /// Terminal on purpose - revival is a separate operator act (requeue).
     pub async fn stop_item(&self, item_id: &str, reason: &str) -> Result<StopOut, String> {
         if !self.configured() {
-            return Err("The valley isn't configured - set it in Settings > Valley.".into());
+            return Err(NOT_CONFIGURED.into());
         }
         let body = serde_json::json!({ "reason": reason });
         let mut url = self.url_for(&format!("/work/{item_id}/stop"));
@@ -692,7 +697,7 @@ impl Valley {
     /// dead verdict; that call can take a while because a model answers it.
     pub async fn investigate_item(&self, item_id: &str) -> Result<Investigation, String> {
         if !self.configured() {
-            return Err("The valley isn't configured - set it in Settings > Valley.".into());
+            return Err(NOT_CONFIGURED.into());
         }
         let mut url = self.url_for(&format!("/work/{item_id}/investigate"));
         let mut resp = self
@@ -721,7 +726,7 @@ impl Valley {
     /// class of declined kicks without asking the preflight per item.
     pub async fn drain_state(&self) -> Result<DrainState, String> {
         if !self.configured() {
-            return Err("The valley isn't configured - set it in Settings > Valley.".into());
+            return Err(NOT_CONFIGURED.into());
         }
         let resp = self
             .get("/admin/drain")
@@ -738,7 +743,7 @@ impl Valley {
     /// drops the heavy telemetry server-side.
     pub async fn rescue_receipts(&self) -> Result<RescueReceipts, String> {
         if !self.configured() {
-            return Err("The valley isn't configured - set it in Settings > Valley.".into());
+            return Err(NOT_CONFIGURED.into());
         }
         let resp = self
             .get("/api/rescue/receipts?limit=12")
@@ -754,7 +759,7 @@ impl Valley {
     /// the user to react to the needs of that").
     pub async fn ack_rescue(&self, wake_id: &str) -> Result<(), String> {
         if !self.configured() {
-            return Err("The valley isn't configured - set it in Settings > Valley.".into());
+            return Err(NOT_CONFIGURED.into());
         }
         let body = RescueAckIn::default();
         let path = format!("/api/rescue/receipts/{}/ack", wake_id);
@@ -781,7 +786,7 @@ impl Valley {
     /// One work item in full (the item page's detail level).
     pub async fn item(&self, id: &str) -> Result<ItemDetail, String> {
         if !self.configured() {
-            return Err("The valley isn't configured — set it in Settings › Valley.".into());
+            return Err(NOT_CONFIGURED.into());
         }
         let resp = self
             .get(&format!("/work/{id}"))
@@ -799,7 +804,7 @@ impl Valley {
     /// not run (draining / paused), never a blanket success.
     pub async fn kick(&self, id: &str) -> Result<KickOutcome, String> {
         if !self.configured() {
-            return Err("The valley isn't configured - set it in Settings > Valley.".into());
+            return Err(NOT_CONFIGURED.into());
         }
         let path = format!("/work/{id}/run");
         let mut url = self.url_for(&path);
@@ -839,7 +844,7 @@ impl Valley {
     /// Returns the run record the valley created (an id to watch).
     pub async fn run_kumbaya(&self, name: &str, inputs: serde_json::Value) -> Result<StartedRun, String> {
         if !self.configured() {
-            return Err("The valley isn't configured — set it in Settings › Valley.".into());
+            return Err(NOT_CONFIGURED.into());
         }
         let body = serde_json::json!({ "inputs": inputs, "autonomous": false });
         let mut url = self.url_for(&format!("/kumbayas/{name}/run"));
@@ -868,7 +873,7 @@ impl Valley {
     /// injects into his prompt. Newest first, capped by the valley.
     pub async fn lessons(&self, limit: usize) -> Result<Vec<Lesson>, String> {
         if !self.configured() {
-            return Err("The valley isn't configured — set it in Settings › Valley.".into());
+            return Err(NOT_CONFIGURED.into());
         }
         let resp = self
             .get(&format!("/lessons?limit={limit}"))
@@ -886,7 +891,7 @@ impl Valley {
     /// caller renders that gap honestly instead of inventing data.
     pub async fn kindling_evals(&self) -> Result<Vec<KindlingEval>, String> {
         if !self.configured() {
-            return Err("The valley isn't configured — set it in Settings › Valley.".into());
+            return Err(NOT_CONFIGURED.into());
         }
         let resp = self
             .get("/kindling/evals")
@@ -901,7 +906,7 @@ impl Valley {
     /// did on the job (the item page's third level).
     pub async fn talk(&self, run_id: &str) -> Result<RunTalk, String> {
         if !self.configured() {
-            return Err("The valley isn't configured — set it in Settings › Valley.".into());
+            return Err(NOT_CONFIGURED.into());
         }
         let resp = self
             .get(&format!("/kumbayas/runs/{run_id}"))
@@ -918,7 +923,7 @@ impl Valley {
     /// Campfires and item pages rides this.)
     pub async fn resume(&self, run_id: &str, answer: &str) -> Result<(), String> {
         if !self.configured() {
-            return Err("The valley isn't configured — set it in Settings › Valley.".into());
+            return Err(NOT_CONFIGURED.into());
         }
         let body = serde_json::json!({ "answer": answer });
         let mut url = self.url_for(&format!("/kumbayas/runs/{run_id}/resume"));
@@ -947,7 +952,7 @@ impl Valley {
     /// the valley too" — the stop rides the Valley board's inline button).
     pub async fn cancel_run(&self, run_id: &str) -> Result<(), String> {
         if !self.configured() {
-            return Err("The valley isn't configured — set it in Settings › Valley.".into());
+            return Err(NOT_CONFIGURED.into());
         }
         let mut url = self.url_for(&format!("/kumbayas/runs/{run_id}/cancel"));
         let mut resp = self
@@ -976,7 +981,7 @@ impl Valley {
     /// hour kick and all that sort of thing.")
     pub async fn schedules(&self) -> Result<Vec<ScheduleEntry>, String> {
         if !self.configured() {
-            return Err("The valley isn't configured — set it in Settings › Valley.".into());
+            return Err(NOT_CONFIGURED.into());
         }
         let resp = self
             .get("/schedules")
@@ -994,7 +999,7 @@ impl Valley {
     /// and modified if needs be from there.")
     pub async fn kumbayas(&self) -> Result<Vec<KumbayaSummary>, String> {
         if !self.configured() {
-            return Err("The valley isn't configured — set it in Settings › Valley.".into());
+            return Err(NOT_CONFIGURED.into());
         }
         let resp = self
             .get("/kumbayas")
@@ -1008,7 +1013,7 @@ impl Valley {
     /// One ceremony in full detail (GET /kumbayas/{name}; names are slugs).
     pub async fn kumbaya_raw(&self, name: &str) -> Result<serde_json::Value, String> {
         if !self.configured() {
-            return Err("The valley isn't configured — set it in Settings › Valley.".into());
+            return Err(NOT_CONFIGURED.into());
         }
         let resp = self
             .get(&format!("/kumbayas/{name}"))
@@ -1025,7 +1030,7 @@ impl Valley {
     /// and all, so an edit is lossless.
     pub async fn save_kumbaya(&self, value: serde_json::Value) -> Result<(), String> {
         if !self.configured() {
-            return Err("The valley isn't configured — set it in Settings › Valley.".into());
+            return Err(NOT_CONFIGURED.into());
         }
         let mut url = self.url_for("/kumbayas");
         let mut resp = self
@@ -1050,7 +1055,7 @@ impl Valley {
     /// Retire a ceremony.
     pub async fn delete_kumbaya(&self, name: &str) -> Result<(), String> {
         if !self.configured() {
-            return Err("The valley isn't configured — set it in Settings › Valley.".into());
+            return Err(NOT_CONFIGURED.into());
         }
         let mut url = self.url_for(&format!("/kumbayas/{name}"));
         let mut resp = self
@@ -1078,7 +1083,7 @@ impl Valley {
     /// conversation, and sessions you can manage.)
     pub async fn sessions(&self) -> Result<Vec<SessionRow>, String> {
         if !self.configured() {
-            return Err("The valley isn't configured — set it in Settings › Valley.".into());
+            return Err(NOT_CONFIGURED.into());
         }
         let resp = self
             .get("/sessions")
@@ -1102,7 +1107,7 @@ impl Valley {
     /// turn, which is the turn that creates it.
     pub async fn read_session(&self, id: &str) -> Result<SessionRead, String> {
         if !self.configured() {
-            return Err("The valley isn't configured — set it in Settings › Valley.".into());
+            return Err(NOT_CONFIGURED.into());
         }
         let path = format!("/sessions/{}", id.replace(' ', "%20"));
         let mut url = self.url_for(&path);
@@ -1134,7 +1139,7 @@ impl Valley {
     /// for the provider and the tier models.)
     pub async fn settings(&self) -> Result<ValleySettings, String> {
         if !self.configured() {
-            return Err("The valley isn't configured — set it in Settings › Valley.".into());
+            return Err(NOT_CONFIGURED.into());
         }
         let resp = self
             .get("/settings")
@@ -1154,7 +1159,7 @@ impl Valley {
         patch: serde_json::Value,
     ) -> Result<serde_json::Value, String> {
         if !self.configured() {
-            return Err("The valley isn't configured — set it in Settings › Valley.".into());
+            return Err(NOT_CONFIGURED.into());
         }
         let mut url = self.url_for("/settings");
         let mut resp = self
@@ -1223,7 +1228,7 @@ impl Valley {
     /// The global work-queue ceiling (`GET /work/pool`).
     pub async fn pool(&self) -> Result<PoolState, String> {
         if !self.configured() {
-            return Err("The valley isn't configured - set it in Settings > Valley.".into());
+            return Err(NOT_CONFIGURED.into());
         }
         let resp = self.get("/work/pool").await.map_err(|e| format!("The pool: {e}"))?;
         resp.json::<PoolState>()
@@ -1235,7 +1240,7 @@ impl Valley {
     /// takes 1 to 64; the page checks that first so its message is its own.
     pub async fn set_pool(&self, pool_size: i64) -> Result<PoolState, String> {
         if !self.configured() {
-            return Err("The valley isn't configured - set it in Settings > Valley.".into());
+            return Err(NOT_CONFIGURED.into());
         }
         let body = serde_json::json!({ "pool_size": pool_size, "by": "andruide" });
         self.json_call(reqwest::Method::PUT, "/work/pool", Some(body))
@@ -1247,7 +1252,7 @@ impl Valley {
     /// The scheduler dispatch ceiling (`GET /work/queue-ceiling`).
     pub async fn queue_ceiling(&self) -> Result<QueueCeiling, String> {
         if !self.configured() {
-            return Err("The valley isn't configured - set it in Settings > Valley.".into());
+            return Err(NOT_CONFIGURED.into());
         }
         let resp = self
             .get("/work/queue-ceiling")
@@ -1261,7 +1266,7 @@ impl Valley {
     /// Sets the dispatch ceiling (`PUT /work/queue-ceiling`), then reads it back.
     pub async fn set_queue_ceiling(&self, ceiling: i64) -> Result<QueueCeiling, String> {
         if !self.configured() {
-            return Err("The valley isn't configured - set it in Settings > Valley.".into());
+            return Err(NOT_CONFIGURED.into());
         }
         let body = serde_json::json!({ "ceiling": ceiling, "by": "andruide" });
         self.json_call(reqwest::Method::PUT, "/work/queue-ceiling", Some(body))
@@ -1274,7 +1279,7 @@ impl Valley {
     /// (`GET /work/daily-ceiling`).
     pub async fn daily_ceiling(&self) -> Result<DailyCeiling, String> {
         if !self.configured() {
-            return Err("The valley isn't configured - set it in Settings > Valley.".into());
+            return Err(NOT_CONFIGURED.into());
         }
         let resp = self
             .get("/work/daily-ceiling")
@@ -1289,7 +1294,7 @@ impl Valley {
     /// back. 0 turns the gate off, which is Andrew's own rule, not this app's.
     pub async fn set_daily_ceiling(&self, ceiling: f64) -> Result<DailyCeiling, String> {
         if !self.configured() {
-            return Err("The valley isn't configured - set it in Settings > Valley.".into());
+            return Err(NOT_CONFIGURED.into());
         }
         let body = serde_json::json!({ "ceiling": ceiling, "by": "andruide" });
         self.json_call(reqwest::Method::PUT, "/work/daily-ceiling", Some(body))
@@ -1303,7 +1308,7 @@ impl Valley {
     /// and each run's dollars. Never a ledger scan, so it is safe on a poll.
     pub async fn cost_current(&self) -> Result<CostCurrent, String> {
         if !self.configured() {
-            return Err("The valley isn't configured - set it in Settings > Valley.".into());
+            return Err(NOT_CONFIGURED.into());
         }
         let resp = self
             .get("/cost/current")
@@ -2129,6 +2134,14 @@ pub struct ChatOut {
     /// varied across turns, so every field is aliased and optional.
     #[serde(default)]
     pub state_graph: Option<Vec<ChatNode>>,
+    /// The model that answered this turn (ChatResponse.model). WHY (F10,
+    /// docs/ui-scan-20261212.md): the chat footer shows the facts the
+    /// valley already sends.
+    #[serde(default)]
+    pub model: Option<String>,
+    /// How long the turn took, in milliseconds (ChatResponse.duration_ms).
+    #[serde(default)]
+    pub duration_ms: Option<u64>,
 }
 
 impl ChatOut {
