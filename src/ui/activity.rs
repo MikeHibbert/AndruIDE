@@ -646,3 +646,125 @@ pub(super) fn progress_bar(theme: &Theme, p: &crate::fleet::model::OpProgress) -
     };
     kit::meter(theme, fraction, theme.accent)
 }
+
+/// A single activity entry from a transcript's `meta.activity` / `turn_activity`
+/// payload (work_8442b857dd). Tolerant like the valley types: we keep only what
+/// we can show and never fail the whole transcript over one odd entry.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ChatActivityEntry {
+    pub label: String,
+    pub running: bool,
+    /// Stable identity used to dedupe running-turn entries across poll ticks.
+    pub key: String,
+}
+
+fn chat_entry_from_value(v: &serde_json::Value, idx: usize) -> Option<ChatActivityEntry> {
+    let obj = v.as_object()?;
+    let label = obj
+        .get("label")
+        .and_then(|l| l.as_str())
+        .or_else(|| obj.get("tool").and_then(|t| t.as_str()))
+        .or_else(|| obj.get("name").and_then(|n| n.as_str()))
+        .or_else(|| obj.get("summary").and_then(|s| s.as_str()))
+        .unwrap_or("working")
+        .to_string();
+    let running = obj
+        .get("running")
+        .or_else(|| obj.get("status"))
+        .and_then(|r| {
+            r.as_bool().or_else(|| {
+                r.as_str()
+                    .map(|s| s == "running" || s == "in_progress" || s == "started")
+            })
+        })
+        .unwrap_or(false);
+    // WHY (work_8442b857dd): the key is (tool/summary, sequence) — stable
+    // across poll ticks of the same running turn so duplicates are dropped.
+    let key = format!(
+        "{}|{idx}|{}",
+        obj.get("label")
+            .or_else(|| obj.get("tool"))
+            .or_else(|| obj.get("name"))
+            .or_else(|| obj.get("summary"))
+            .and_then(|x| x.as_str())
+            .unwrap_or("-"),
+        running
+    );
+    Some(ChatActivityEntry { label, running, key })
+}
+
+fn entries_from_json(v: Option<&serde_json::Value>) -> Vec<ChatActivityEntry> {
+    let v = match v {
+        Some(v) => v,
+        None => return Vec::new(),
+    };
+    // Dual shapes: `{"activity": [...]}` envelope or a bare array.
+    let empty: Vec<serde_json::Value> = Vec::new();
+    let list = v
+        .get("activity")
+        .and_then(|a| a.as_array())
+        .or_else(|| v.as_array())
+        .unwrap_or(&empty);
+    list.iter()
+        .enumerate()
+        .filter_map(|(i, e)| chat_entry_from_value(e, i))
+        .collect()
+}
+
+/// Dedupe across turns AND poll ticks: same key from a running turn re-read
+/// every 3 s must render once (work_8442b857dd).
+pub(crate) fn dedupe_chat_activity(
+    turns: Vec<Vec<ChatActivityEntry>>,
+    session_envelope: Vec<ChatActivityEntry>,
+) -> Vec<ChatActivityEntry> {
+    let mut seen = std::collections::HashSet::new();
+    let mut out = Vec::new();
+    for entry in turns.into_iter().chain(std::iter::once(session_envelope)) {
+        for e in entry {
+            if seen.insert(e.key.clone()) {
+                out.push(e);
+            }
+        }
+    }
+    out
+}
+
+/// All activity for one transcript read, in render order.
+pub(crate) fn chat_activity_for_read(
+    read: &crate::valley::SessionRead,
+) -> Vec<ChatActivityEntry> {
+    let per_turn: Vec<Vec<ChatActivityEntry>> = read
+        .messages
+        .iter()
+        .map(|t| {
+            entries_from_json(t.meta.as_ref().and_then(|m| m.get("activity")))
+                .into_iter()
+                .chain(entries_from_json(t.turn_activity.as_ref()))
+                .collect()
+        })
+        .collect();
+    // WHY (work_8442b857dd): SessionRead carries only a meta envelope; the
+    // turn-level bare shape is handled per-turn above.
+    let envelope =
+        entries_from_json(read.meta.as_ref().and_then(|m| m.get("activity")));
+    dedupe_chat_activity(per_turn, envelope)
+}
+
+/// Activity rows for one turn plus the session-level envelope, deduped by
+/// stable key. WHY (work_8442b857dd): andrew_chat renders activity inline
+/// under each turn of a transcript and must not re-emit the same running
+/// entry when the 3 s poller swaps in a fresh SessionRead.
+pub(crate) fn turn_activity_entries(
+    turn: &crate::valley::SessionTurn,
+    read: &crate::valley::SessionRead,
+) -> Vec<ChatActivityEntry> {
+    let turn_entries = entries_from_json(turn.meta.as_ref().and_then(|m| m.get("activity")))
+        .into_iter()
+        .chain(entries_from_json(turn.turn_activity.as_ref()))
+        .collect();
+    // WHY (work_8442b857dd): transcript-level envelope lives in read.meta
+    // alone; SessionRead has no turn_activity field.
+    let envelope =
+        entries_from_json(read.meta.as_ref().and_then(|m| m.get("activity")));
+    dedupe_chat_activity(vec![turn_entries], envelope)
+}
