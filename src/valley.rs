@@ -1509,6 +1509,15 @@ pub struct SessionTurn {
     #[serde(default)]
     #[allow(dead_code)]
     pub timestamp: Option<String>,
+    /// WHY (work_8442b857dd): the valley can attach activity to a turn two
+    /// ways — inside a `meta` envelope or bare as `turn_activity`. Both must
+    /// parse tolerantly (missing, string, or array shapes) or a strict
+    /// deserializer drops the whole transcript. Rendered in
+    /// src/ui/andrew_chat.rs via super::activity::turn_activity_entries.
+    #[serde(default)]
+    pub meta: Option<serde_json::Value>,
+    #[serde(default, rename = "turn_activity")]
+    pub turn_activity: Option<serde_json::Value>,
 }
 
 /// A transcript: the conversation under one session id.
@@ -1518,6 +1527,11 @@ pub struct SessionRead {
     #[allow(dead_code)]
     pub session_id: String,
     pub messages: Vec<SessionTurn>,
+    /// WHY (work_8442b857dd): transcript-level activity envelope
+    /// ({"activity": [...]}) parsed tolerantly; rendered once under the
+    /// newest turn by src/ui/andrew_chat.rs.
+    #[serde(default)]
+    pub meta: Option<serde_json::Value>,
 }
 
 /// What a transcript read means. A 404 is a conversation Andrew has not
@@ -1531,7 +1545,7 @@ fn session_from(
     body: &str,
 ) -> Result<SessionRead, String> {
     if status == reqwest::StatusCode::NOT_FOUND {
-        return Ok(SessionRead { session_id: id.to_string(), messages: Vec::new() });
+        return Ok(SessionRead { session_id: id.to_string(), messages: Vec::new(), meta: None });
     }
     if !status.is_success() {
         return Err(format!("The conversation: The valley answered HTTP status {status}"));
@@ -2701,6 +2715,43 @@ mod tests {
         let fault = session_from("x", reqwest::StatusCode::INTERNAL_SERVER_ERROR, "boom")
             .expect_err("a 500 is still a fault");
         assert!(fault.contains("500"), "the status rides in the message: {fault}");
+    }
+
+    // work_8442b857dd: meta.activity and per-turn turn_activity must parse
+    // tolerantly — the server may send either shape, and a strict reject
+    // would blank whole transcripts (declared-work discipline, live parse).
+    #[test]
+    fn session_read_accepts_meta_activity_and_turn_activity() {
+        let read = session_from(
+            "chat:andruide-machine-desktop",
+            reqwest::StatusCode::OK,
+            r#"{"session_id":"chat:andruide-machine-desktop","meta":{"activity":[{"label":"deploy","status":"running","sequence":3}]},"messages":[{"role":"assistant","content":"working","turn_activity":[{"label":"edit","status":"running","sequence":1}]}]}"#,
+        )
+        .expect("meta.activity and turn_activity parse");
+        let meta = read.meta.expect("the meta block lands");
+        // work_8442b857dd: meta / turn_activity stay Option<serde_json::Value>, so the
+        // tests index through Value rather than assuming typed activity structs.
+        let acts = meta["activity"].as_array().expect("the activity array lands");
+        assert_eq!(acts.len(), 1);
+        assert_eq!(acts[0]["label"], "deploy");
+        let turns = read.messages[0]
+            .turn_activity
+            .as_ref()
+            .and_then(|v| v.as_array())
+            .expect("turn activity lands");
+        assert_eq!(turns.len(), 1);
+        assert_eq!(turns[0]["status"], "running");
+    }
+
+    #[test]
+    fn session_turn_accepts_bare_turn_activity() {
+        let raw: SessionTurn = serde_json::from_str(r#"{"role":"user","content":"hi","turn_activity":[{"label":"poll","status":"running","sequence":9}]}"#)
+            .expect("a bare turn_activity envelope-less turn parses");
+        // work_8442b857dd: tolerant Value shape — index, don't deref assumed structs.
+        assert_eq!(
+            raw.turn_activity.as_ref().and_then(|v| v.as_array()).expect("array lands")[0]["label"],
+            "poll"
+        );
     }
 }
 
