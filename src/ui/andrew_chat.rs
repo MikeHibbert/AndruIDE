@@ -422,6 +422,12 @@ impl Root {
             }
             Some(Load::Ready(read)) => {
                 let mut rows: Vec<AnyElement> = Vec::new();
+                // WHY (work_8442b857dd): the 3s live poller swaps fresh
+                // SessionReads mid-turn, so running-turn activity re-arrives
+                // on every tick; this set renders each entry once per pass
+                // across both wire shapes (meta.activity / turn_activity).
+                let mut seen_activity: std::collections::HashSet<String> =
+                    std::collections::HashSet::new();
                 let last_assistant =
                     read.messages.iter().rposition(|t| t.role == "assistant");
                 for (idx, turn) in read.messages.iter().enumerate() {
@@ -484,6 +490,32 @@ impl Root {
                                     ),
                             )
                             .children(footer)
+                            // WHY (work_8442b857dd): persisted AND live
+                            // activity renders under every turn, not only
+                            // the newest; entries dedupe across poller
+                            // ticks and across wire shapes by stable key.
+                            .children(
+                                super::activity::turn_activity_entries(turn, &read)
+                                    .into_iter()
+                                    .filter(|e| seen_activity.insert(e.key.clone()))
+                                    .map(|e| {
+                                        div()
+                                            .text_size(px(10.5))
+                                            .font_family(mono_font())
+                                            .text_color(if e.running {
+                                                theme.accent
+                                            } else {
+                                                theme.text_placeholder
+                                            })
+                                            .child(if e.running {
+                                                format!("{} · running", e.label)
+                                            } else {
+                                                e.label.clone()
+                                            })
+                                            .into_any_element()
+                                    })
+                                    .collect::<Vec<AnyElement>>(),
+                            )
                             .into_any_element(),
                     );
                 }
