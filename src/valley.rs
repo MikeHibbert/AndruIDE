@@ -52,7 +52,10 @@ impl WorkItem {
     /// reads as none). Kept for the v2 running-since/claim views.
     #[allow(dead_code)]
     pub fn claim_run(&self) -> Option<&str> {
-        self.claim_run_id.as_deref().map(str::trim).filter(|s| !s.is_empty())
+        self.claim_run_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
     }
 }
 
@@ -91,7 +94,10 @@ pub struct ItemDetail {
 impl ItemDetail {
     /// The claim run when the item carries a real one.
     pub fn claim_run(&self) -> Option<&str> {
-        self.claim_run_id.as_deref().map(str::trim).filter(|s| !s.is_empty())
+        self.claim_run_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
     }
 
     /// The failure text, when a real one is present. Null and `""` both read
@@ -103,7 +109,12 @@ impl ItemDetail {
 
     /// The log's newest entries, last first, capped for the page.
     pub fn recent_log(&self, n: usize) -> Vec<&str> {
-        self.progress_log.iter().rev().take(n).map(String::as_str).collect()
+        self.progress_log
+            .iter()
+            .rev()
+            .take(n)
+            .map(String::as_str)
+            .collect()
     }
 }
 
@@ -226,7 +237,10 @@ impl ReadyOut {
         // capability marker evolves, so an EMPTY list reads as Andrew
         // (backwards-compatible with builds that never sent the field).
         self.capabilities.is_empty()
-            || self.capabilities.iter().any(|c| c == "planner" || c == "work")
+            || self
+                .capabilities
+                .iter()
+                .any(|c| c == "planner" || c == "work")
     }
 }
 
@@ -248,7 +262,14 @@ pub fn counts(items: &[WorkItem]) -> BTreeMap<String, usize> {
 
 /// The board lanes in the order the page shows them; any other status is
 /// appended after these.
-pub const LANES: [&str; 6] = ["running", "blocked", "pending", "completed", "stopped", "failed"];
+pub const LANES: [&str; 6] = [
+    "running",
+    "blocked",
+    "pending",
+    "completed",
+    "stopped",
+    "failed",
+];
 
 /// A valley invite, decoded from a paste or a QR (first run, Father 12 Nov
 /// 2026): `andruide://join?base=…&user=…&password=…`, percent-encoded. A bare
@@ -311,7 +332,11 @@ pub fn parse_join(input: &str) -> Option<JoinParts> {
     if base.is_empty() {
         return None;
     }
-    Some(JoinParts { base, user, password })
+    Some(JoinParts {
+        base,
+        user,
+        password,
+    })
 }
 
 /// Read-only client for Andrew's valley API.
@@ -342,7 +367,8 @@ impl Valley {
                 std::env::var(env_k).ok().filter(|v| !v.trim().is_empty())
             }
         };
-        let base = pick(&cfg.base_url, "ANDRUIDE_VALLEY_URL").unwrap_or_else(|| "http://localhost:8001".into());
+        let base = pick(&cfg.base_url, "ANDRUIDE_VALLEY_URL")
+            .unwrap_or_else(|| "http://localhost:8001".into());
         let user = pick(&cfg.user, "ANDRUIDE_VALLEY_USER");
         let password = pick(&cfg.password, "ANDRUIDE_VALLEY_PASSWORD");
         // Gzip on: the valley's heavy reads arrive MB-sized and the wire time is
@@ -356,7 +382,13 @@ impl Valley {
             .timeout(std::time::Duration::from_secs(120))
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
-        Self { http, base, user, password, prefix: std::sync::OnceLock::new() }
+        Self {
+            http,
+            base,
+            user,
+            password,
+            prefix: std::sync::OnceLock::new(),
+        }
     }
 
     /// Whether credentials are configured; the page fetches only when true.
@@ -424,7 +456,10 @@ impl Valley {
 
     /// Reads the whole board and the service pill in one go.
     pub async fn status(&self) -> Result<ValleyStatus, String> {
-        let resp = self.get("/work").await.map_err(|e| format!("The board: {e}"))?;
+        let resp = self
+            .get("/work")
+            .await
+            .map_err(|e| format!("The board: {e}"))?;
         // The 200 body is a bare JSON list of items.
         let items: Vec<WorkItem> = resp
             .json()
@@ -444,7 +479,12 @@ impl Valley {
     /// listen — feedback or training mid-run, at Father's direction.
     /// On an nginx-backed valley the base ends in `/api`, so this reaches
     /// his core's chat route either way.
-    pub async fn chat(&self, session_id: &str, message: &str, interrupt: bool) -> Result<String, String> {
+    pub async fn chat(
+        &self,
+        session_id: &str,
+        message: &str,
+        interrupt: bool,
+    ) -> Result<String, String> {
         // Plan mode, the conversational lane every older caller rides.
         // Execute mode (chat_mode) is the Father's 17 Nov 2026 ask: "1st
         // class control panel and chat agent" — the composer can dispatch
@@ -842,7 +882,11 @@ impl Valley {
 
     /// Starts a ceremony by name with inputs: `POST /kumbayas/{name}/run`.
     /// Returns the run record the valley created (an id to watch).
-    pub async fn run_kumbaya(&self, name: &str, inputs: serde_json::Value) -> Result<StartedRun, String> {
+    pub async fn run_kumbaya(
+        &self,
+        name: &str,
+        inputs: serde_json::Value,
+    ) -> Result<StartedRun, String> {
         if !self.configured() {
             return Err(NOT_CONFIGURED.into());
         }
@@ -883,7 +927,6 @@ impl Valley {
             .await
             .map_err(|e| format!("The lessons aren't the shape we expect: {e}"))
     }
-
 
     /// Kindling eval rounds: per-target probe records from the last
     /// evaluate_member run (Phase 2.5, work_df974e5cb2 - the coach view reads
@@ -1230,7 +1273,10 @@ impl Valley {
         if !self.configured() {
             return Err(NOT_CONFIGURED.into());
         }
-        let resp = self.get("/work/pool").await.map_err(|e| format!("The pool: {e}"))?;
+        let resp = self
+            .get("/work/pool")
+            .await
+            .map_err(|e| format!("The pool: {e}"))?;
         resp.json::<PoolState>()
             .await
             .map_err(|e| format!("The pool isn't the shape we expect: {e}"))
@@ -1303,6 +1349,65 @@ impl Valley {
         self.daily_ceiling().await
     }
 
+    // WHY (Father, 21 Dec 2026, work_79b7721ebe): per-queue Pause and Max
+    // concurrent cards. Same discipline as every lever here: read live, write,
+    // read the readback back. No app-side copy of state is kept (docs/
+    // conventions cited by the WHY header of src/ui/andrew_controls.rs:3).
+
+    /// The lanes and their saved stack and slots (`GET /work/projects`).
+    pub async fn list_projects(&self) -> Result<Vec<ProjectListing>, String> {
+        if !self.configured() {
+            return Err(NOT_CONFIGURED.into());
+        }
+        let resp = self
+            .get("/work/projects")
+            .await
+            .map_err(|e| format!("The lanes read: {e}"))?;
+        resp.json::<Vec<ProjectListing>>()
+            .await
+            .map_err(|e| format!("The lanes read isn't the shape we expect: {e}"))
+    }
+
+    /// Pauses or resumes one lane (`POST /work/projects/{p}/pause`). The
+    /// All card loops this over `list_projects()` names — no lane name is
+    /// ever cached app-side.
+    pub async fn set_pause(&self, project: &str, enabled: bool) -> Result<(), String> {
+        if !self.configured() {
+            return Err(NOT_CONFIGURED.into());
+        }
+        let body = serde_json::json!({ "enabled": enabled, "by": "andruide" });
+        let path = format!("/work/projects/{project}/pause");
+        self.json_call(reqwest::Method::POST, &path, Some(body))
+            .await
+            .map_err(|e| format!("The pause write failed: {e}"))?;
+        Ok(())
+    }
+
+    /// Sets a lane's max concurrent as stack mode (`POST /work/projects/{p}/
+    /// stack`): one worker by default, 1 + depth when stacked.
+    pub async fn set_stack(
+        &self,
+        project: &str,
+        max_concurrent: i64,
+    ) -> Result<StackState, String> {
+        if !self.configured() {
+            return Err(NOT_CONFIGURED.into());
+        }
+        let (enabled, depth) = stack_from_max_concurrent(max_concurrent)?;
+        let body = serde_json::json!({ "enabled": enabled, "depth": depth, "by": "andruide" });
+        let path = format!("/work/projects/{project}/stack");
+        self.json_call(reqwest::Method::POST, &path, Some(body))
+            .await
+            .map_err(|e| format!("The stack save failed: {e}"))?;
+        let listing = self
+            .list_projects()
+            .await?
+            .into_iter()
+            .find(|p| p.name == project)
+            .ok_or_else(|| format!("Lane '{project}' vanished between write and readback"))?;
+        Ok(listing.stack)
+    }
+
     /// Today's money in one small read (`GET /cost/current`, merged as
     /// `andrew/cost_current.py`): today's total, the ceiling and what is left,
     /// and each run's dollars. Never a ledger scan, so it is safe on a poll.
@@ -1318,6 +1423,23 @@ impl Valley {
             .await
             .map_err(|e| format!("The cost read isn't the shape we expect: {e}"))
     }
+}
+
+/// `stack_from_max_concurrent`: the pure bounds helper behind `set_stack`.
+/// A max concurrent of 1 is the default one-worker mode; N > 1 is stack mode
+/// with depth N - 1; anything else is refused. The app keeps no lane list of
+/// its own — names come from the live valley (Father, 21 Dec 2026).
+pub fn stack_from_max_concurrent(n: i64) -> Result<(bool, usize), String> {
+    if n < 1 {
+        return Err("Max concurrent can't be below 1".to_string());
+    }
+    if n > 8 {
+        return Err(
+            "Max concurrent can't be above 8 (stack depth {n} would be 7)"
+                .replace("{n}", &n.to_string()),
+        );
+    }
+    Ok((n > 1, (n - 1) as usize))
 }
 
 // --- The controls page's shapes (GET/PUT /work/pool, /work/queue-ceiling,
@@ -1340,6 +1462,44 @@ pub struct PoolState {
 pub struct QueueCeiling {
     #[serde(default)]
     pub work_queue_ceiling: i64,
+}
+/// `GET /work/projects`: one lane and its saved stack and slots.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct ProjectListing {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub stack: StackState,
+    #[serde(default)]
+    pub slots: SlotCount,
+}
+
+/// A lane's saved stack mode: one worker by default, 1 + depth when stacked.
+/// `effective()` is the number the Max-concurrent card shows.
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct StackState {
+    #[serde(default)]
+    pub enabled: bool,
+    #[serde(default)]
+    pub depth: usize,
+}
+
+impl StackState {
+    /// The effective max concurrent this lane runs at.
+    pub fn effective(&self) -> i64 {
+        if self.enabled {
+            self.depth as i64 + 1
+        } else {
+            1
+        }
+    }
+}
+
+/// The slots block of `GET /work/projects` (`{ "count": N }`).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct SlotCount {
+    #[serde(default)]
+    pub count: i64,
 }
 
 /// `GET /work/daily-ceiling`: the daily spend gate and its currency.
@@ -1410,13 +1570,24 @@ impl CostCurrent {
     /// The line the controls page shows: today against the ceiling, in words.
     /// An off ceiling says so instead of a fake headroom.
     pub fn line(&self) -> String {
-        let currency = if self.currency.is_empty() { "USD".to_string() } else { self.currency.clone() };
-        let today = if self.today.cost_display > 0.0 { self.today.cost_display } else { self.today.cost_usd };
+        let currency = if self.currency.is_empty() {
+            "USD".to_string()
+        } else {
+            self.currency.clone()
+        };
+        let today = if self.today.cost_display > 0.0 {
+            self.today.cost_display
+        } else {
+            self.today.cost_usd
+        };
         if self.ceiling <= 0.0 {
             return format!("${today:.2} today, no ceiling set");
         }
         match self.remaining {
-            Some(left) => format!("${today:.2} of ${:.2} {currency} today · ${left:.2} left", self.ceiling),
+            Some(left) => format!(
+                "${today:.2} of ${:.2} {currency} today · ${left:.2} left",
+                self.ceiling
+            ),
             None => format!("${today:.2} of ${:.2} {currency} today", self.ceiling),
         }
     }
@@ -1539,16 +1710,18 @@ pub struct SessionRead {
 /// first visit, not a fault (live probe 12 Dec 2026: GET
 /// /api/sessions/chat:andruide-machine-<name> → 404 "Session not found"
 /// until the first turn lands).
-fn session_from(
-    id: &str,
-    status: reqwest::StatusCode,
-    body: &str,
-) -> Result<SessionRead, String> {
+fn session_from(id: &str, status: reqwest::StatusCode, body: &str) -> Result<SessionRead, String> {
     if status == reqwest::StatusCode::NOT_FOUND {
-        return Ok(SessionRead { session_id: id.to_string(), messages: Vec::new(), meta: None });
+        return Ok(SessionRead {
+            session_id: id.to_string(),
+            messages: Vec::new(),
+            meta: None,
+        });
     }
     if !status.is_success() {
-        return Err(format!("The conversation: The valley answered HTTP status {status}"));
+        return Err(format!(
+            "The conversation: The valley answered HTTP status {status}"
+        ));
     }
     serde_json::from_str::<SessionRead>(body)
         .map_err(|e| format!("The transcript isn't the shape we expect: {e}"))
@@ -1575,7 +1748,9 @@ pub struct ChatIn {
 
 /// How many runs want a person right now (a checkpoint holds them).
 pub fn need_you(runs: &[RunSummary]) -> usize {
-    runs.iter().filter(|r| r.status == "waiting_checkpoint").count()
+    runs.iter()
+        .filter(|r| r.status == "waiting_checkpoint")
+        .count()
 }
 
 /// The age of a run in seconds, when its stamp parses — feeds the
@@ -1674,7 +1849,6 @@ pub struct StartedRun {
     #[serde(default)]
     pub status: String,
 }
-
 
 /// One target's record from a kindling/member eval round (kindling_eval
 /// runner). Shape mirrors the eval record the hub's run_kindling_eval returns;
@@ -1860,12 +2034,21 @@ pub struct LiveCapacity {
 impl LiveCapacity {
     /// The slots holding work right now (the strip's "2/3 busy").
     pub fn busy_slots(&self) -> usize {
-        self.slots.iter().filter(|s| s.running.as_deref().is_some_and(|r| !r.is_empty())).count()
+        self.slots
+            .iter()
+            .filter(|s| s.running.as_deref().is_some_and(|r| !r.is_empty()))
+            .count()
     }
 }
 
 #[derive(Debug, Clone, Default, Deserialize)]
 pub struct CapacitySlot {
+    // WHY (work_79b7721ebe): the FILTERS cards read the lane's live pause
+    // state from this strip, never from a local cache.
+    #[serde(default)]
+    pub project: String,
+    #[serde(default)]
+    pub paused: Option<bool>,
     /// The item the slot holds; null when idle.
     #[serde(default)]
     pub running: Option<String>,
@@ -2068,7 +2251,10 @@ impl RunSummary {
     /// "valley".
     pub fn camper(&self) -> &str {
         let id = self.session_id.as_deref().unwrap_or("").trim();
-        let after = id.split_once(':').map(|(_, tail)| tail.trim()).unwrap_or("");
+        let after = id
+            .split_once(':')
+            .map(|(_, tail)| tail.trim())
+            .unwrap_or("");
         if after.is_empty() { id } else { after }
     }
 
@@ -2080,7 +2266,10 @@ impl RunSummary {
 
     /// How far the run has got: the verses passed over or finished.
     pub fn settled_verses(&self) -> usize {
-        self.verses.iter().filter(|v| matches!(v.status.as_str(), "completed" | "skipped" | "failed")).count()
+        self.verses
+            .iter()
+            .filter(|v| matches!(v.status.as_str(), "completed" | "skipped" | "failed"))
+            .count()
     }
 
     /// The ask this run waits on (its newest checkpoint verse that carries
@@ -2128,7 +2317,10 @@ pub fn group_by_camper(runs: &[RunSummary]) -> Vec<(String, Vec<&RunSummary>)> {
 /// "just now" / "3m" / "1h 04m" since an RFC-3339 timestamp.
 pub fn age_text(rfc3339: &str) -> Option<String> {
     let at = chrono::DateTime::parse_from_rfc3339(rfc3339).ok()?;
-    let secs = chrono::Utc::now().signed_duration_since(at.with_timezone(&chrono::Utc)).num_seconds().max(0);
+    let secs = chrono::Utc::now()
+        .signed_duration_since(at.with_timezone(&chrono::Utc))
+        .num_seconds()
+        .max(0);
     Some(if secs < 60 {
         "just now".into()
     } else if secs < 3600 {
@@ -2162,7 +2354,11 @@ impl ChatOut {
     /// The reply text, with the empty-answer fallback the UI expects.
     pub fn reply_text(&self) -> String {
         let reply = self.reply.trim().to_string();
-        if reply.is_empty() { "Andrew didn't answer.".to_string() } else { reply }
+        if reply.is_empty() {
+            "Andrew didn't answer.".to_string()
+        } else {
+            reply
+        }
     }
 
     /// The task graph when this turn carries a real one.
@@ -2211,7 +2407,10 @@ impl VerseTalk {
     /// nothing (a pending verse hasn't spoken yet). Kept whole; the page
     /// decides how much to draw.
     pub fn said(&self) -> Option<&str> {
-        self.result.as_deref().filter(|s| !s.is_empty()).or(self.error.as_deref().filter(|s| !s.is_empty()))
+        self.result
+            .as_deref()
+            .filter(|s| !s.is_empty())
+            .or(self.error.as_deref().filter(|s| !s.is_empty()))
     }
 }
 
@@ -2256,6 +2455,26 @@ impl RunTalk {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn stack_bounds_and_lane_parsing() {
+        // work_79b7721ebe: max-concurrent bounds and lane handling.
+        assert!(stack_from_max_concurrent(0).is_err());
+        assert!(stack_from_max_concurrent(9).is_err());
+        assert_eq!(stack_from_max_concurrent(1).unwrap(), (false, 0));
+        assert_eq!(stack_from_max_concurrent(4).unwrap(), (true, 3));
+        assert_eq!(stack_from_max_concurrent(8).unwrap(), (true, 7));
+        let lanes: Vec<ProjectListing> = serde_json::from_str(
+            r#"[
+            {"name":"andrew"},
+            {"name":"andrew-internal","stack":{"enabled":true,"depth":2},"slots":{"count":2}}
+        ]"#,
+        )
+        .expect("lanes");
+        assert_eq!(lanes.len(), 2);
+        assert_eq!(lanes[0].stack.effective(), 1);
+        assert_eq!(lanes[1].stack.effective(), 3);
+        assert_eq!(lanes[1].slots.count, 2);
+    }
 
     /// A trimmed slice of the real `GET /kumbayas/runs` answer, captured
     /// live on 11 Nov 2026 (heavy fields included on purpose: they must be
@@ -2374,8 +2593,15 @@ mod tests {
         let groups = group_by_camper(&runs);
         let names: Vec<&str> = groups.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(names, ["worker_kick", "tell", "valley"]);
-        assert_eq!(groups[0].1.len(), 2, "worker_kick owns its waiting and finished runs");
-        assert_eq!(groups[0].1[0].id, "r-waiting", "a camper's own rows stay in urgency order");
+        assert_eq!(
+            groups[0].1.len(),
+            2,
+            "worker_kick owns its waiting and finished runs"
+        );
+        assert_eq!(
+            groups[0].1[0].id, "r-waiting",
+            "a camper's own rows stay in urgency order"
+        );
     }
 
     #[test]
@@ -2387,7 +2613,10 @@ mod tests {
     #[test]
     fn age_text_formats_and_refuses_junk() {
         assert_eq!(age_text("not a date"), None);
-        assert!(age_text("2020-01-01T00:00:00Z").is_some_and(|t| t.ends_with('m') || t.ends_with("now")));
+        assert!(
+            age_text("2020-01-01T00:00:00Z")
+                .is_some_and(|t| t.ends_with('m') || t.ends_with("now"))
+        );
     }
 
     #[test]
@@ -2396,12 +2625,16 @@ mod tests {
         let join = parse_join(invite).expect("a well-formed invite parses");
         assert_eq!(join.base, "http://172.18.144.1:8001/api");
         assert_eq!(join.user, "mykibbert");
-        assert_eq!(join.password, "op en+z", "space and plus decode, trailing slash trimmed off base");
+        assert_eq!(
+            join.password, "op en+z",
+            "space and plus decode, trailing slash trimmed off base"
+        );
     }
 
     #[test]
     fn join_takes_a_bare_base_url() {
-        let join = parse_join("http://192.168.1.50:8105/").expect("a bare base joins with no credentials");
+        let join =
+            parse_join("http://192.168.1.50:8105/").expect("a bare base joins with no credentials");
         assert_eq!(join.base, "http://192.168.1.50:8105");
         assert!(join.user.is_empty() && join.password.is_empty());
     }
@@ -2411,7 +2644,10 @@ mod tests {
         assert!(parse_join("").is_none());
         assert!(parse_join("junk").is_none());
         assert!(parse_join("andruide://join").is_none(), "no query, no base");
-        assert!(parse_join("andruide://join?user=x").is_none(), "a base is required");
+        assert!(
+            parse_join("andruide://join?user=x").is_none(),
+            "a base is required"
+        );
     }
 
     /// A trimmed slice of the real `GET /work/{id}` answer, captured live
@@ -2437,12 +2673,16 @@ mod tests {
 
     #[test]
     fn parses_item_detail_and_ignores_the_rest() {
-        let item: ItemDetail = serde_json::from_str(ITEM_FIXTURE).expect("the live item shape parses");
+        let item: ItemDetail =
+            serde_json::from_str(ITEM_FIXTURE).expect("the live item shape parses");
         assert_eq!(item.title, "One-list routine taxonomy");
         assert_eq!(item.status, "running");
         assert_eq!(item.priority, 20);
         assert!(item.progress_log.len() == 2 && item.failed_text().is_none());
-        assert_eq!(item.claim_run(), Some("f7f19b49-3878-47c9-a0f3-bf635c13c10d"));
+        assert_eq!(
+            item.claim_run(),
+            Some("f7f19b49-3878-47c9-a0f3-bf635c13c10d")
+        );
         assert_eq!(item.recent_log(1), ["[2026-11-11 21:02] plan landed"]);
     }
 
@@ -2450,10 +2690,9 @@ mod tests {
     /// 12 Nov 2026, Father m1593): one null field must not kill the decode.
     #[test]
     fn error_null_reads_as_none() {
-        let item: ItemDetail = serde_json::from_str(
-            r#"{"id":"work_null","title":"t","error":null,"priority":3}"#,
-        )
-        .expect("a null error parses");
+        let item: ItemDetail =
+            serde_json::from_str(r#"{"id":"work_null","title":"t","error":null,"priority":3}"#)
+                .expect("a null error parses");
         assert!(item.failed_text().is_none());
         assert_eq!(item.description, "");
         assert_eq!(item.claim_run(), None);
@@ -2520,10 +2759,18 @@ mod tests {
         assert_eq!(talk.id, "f7f19b49-3878-47c9-a0f3-bf635c13c10d");
         assert_eq!(talk.kumbaya, "work_board_worker");
         assert_eq!(talk.verses.len(), 3);
-        let said = talk.verses[0].said().expect("the pick verse said something");
+        let said = talk.verses[0]
+            .said()
+            .expect("the pick verse said something");
         assert!(said.contains("\"title\": \"One-list routine taxonomy\""));
-        assert!(talk.verses[1].said().is_none(), "a running verse hasn't spoken yet");
-        assert!(talk.verses[2].said().is_none(), "a pending verse hasn't spoken yet");
+        assert!(
+            talk.verses[1].said().is_none(),
+            "a running verse hasn't spoken yet"
+        );
+        assert!(
+            talk.verses[2].said().is_none(),
+            "a pending verse hasn't spoken yet"
+        );
     }
 
     /// The checkpoint ask travels on both the lite list read and the full
@@ -2540,7 +2787,9 @@ mod tests {
                                           "options":["accept","refine","skip"]}}]}]"#,
         )
         .expect("a run with a checkpoint ask parses");
-        let ask = runs[0].waiting_ask().expect("the ask is on the newest checkpoint verse");
+        let ask = runs[0]
+            .waiting_ask()
+            .expect("the ask is on the newest checkpoint verse");
         assert_eq!(ask.options, ["accept", "refine", "skip"]);
         assert!(ask.question.contains("Accept the scorecard"));
         let bare: RunSummary = serde_json::from_str(
@@ -2559,7 +2808,10 @@ mod tests {
                            "checkpoint":{"question":"Accept the scorecard?","options":["accept"]}}]}"#,
         )
         .expect("the detail run shape parses");
-        assert_eq!(talk.waiting_ask().expect("the ask").question, "Accept the scorecard?");
+        assert_eq!(
+            talk.waiting_ask().expect("the ask").question,
+            "Accept the scorecard?"
+        );
     }
 
     /// A trimmed slice of the real `GET /schedules` answer, captured live
@@ -2589,16 +2841,33 @@ mod tests {
         .expect("the live schedules shape parses");
         assert_eq!(scheds.len(), 2);
         assert_eq!(scheds[0].cadence().as_deref(), Some("40-59/20 * * * *"));
-        assert_eq!(scheds[0].last_result.as_ref().and_then(|r| r.summary.as_deref()).map(|s| s.contains("kick accepted")), Some(true));
-        assert_eq!(scheds[0].last_words().map(|s| s.contains("accepted")), Some(true));
+        assert_eq!(
+            scheds[0]
+                .last_result
+                .as_ref()
+                .and_then(|r| r.summary.as_deref())
+                .map(|s| s.contains("kick accepted")),
+            Some(true)
+        );
+        assert_eq!(
+            scheds[0].last_words().map(|s| s.contains("accepted")),
+            Some(true)
+        );
         assert_eq!(scheds[0].next_run.as_deref(), Some("2026-11-12T18:40:00Z"));
-        assert_eq!(scheds[1].cadence().as_deref(), Some("every 8h"), "the eight-hour kick reads from its interval");
+        assert_eq!(
+            scheds[1].cadence().as_deref(),
+            Some("every 8h"),
+            "the eight-hour kick reads from its interval"
+        );
         assert!(scheds[1].last_words().is_none());
     }
 
     #[test]
     fn age_seconds_reads_the_stamp_or_admits_it_cannot() {
-        assert!(age_seconds("2026-01-01T00:00:00.000000Z").is_some(), "a past stamp parses");
+        assert!(
+            age_seconds("2026-01-01T00:00:00.000000Z").is_some(),
+            "a past stamp parses"
+        );
         assert!(age_seconds("").is_none());
         assert!(age_seconds("not a stamp").is_none());
     }
@@ -2626,7 +2895,11 @@ mod tests {
         let rows: Vec<KumbayaSummary> = serde_json::from_str(KUMBAYA_FIXTURE).expect("parses");
         assert_eq!(rows.len(), 2, "both ceremonies land");
         assert_eq!(rows[0].name, "work_day_review");
-        assert_eq!(rows[0].version, Some(3), "the version reads (int, live probed)");
+        assert_eq!(
+            rows[0].version,
+            Some(3),
+            "the version reads (int, live probed)"
+        );
         assert_eq!(rows[0].status.as_deref(), Some("current"));
         // Sparse rows: only the name is promised.
         assert_eq!(rows[1].name, "self_wake_watchdog");
@@ -2691,7 +2964,10 @@ mod tests {
         assert_eq!(read.messages[0].role, "user");
         assert_eq!(read.messages[1].role, "assistant");
         assert!(read.messages[1].content.contains("waiting on you"));
-        assert!(read.messages[1].timestamp.is_some(), "the timestamp rides along");
+        assert!(
+            read.messages[1].timestamp.is_some(),
+            "the timestamp rides along"
+        );
     }
 
     #[test]
@@ -2709,12 +2985,19 @@ mod tests {
 
     #[test]
     fn a_real_transcript_still_lands_and_a_real_fault_still_shows() {
-        let read = session_from("chat:andruide-machine-beelink", reqwest::StatusCode::OK, TRANSCRIPT_FIXTURE)
-            .expect("the live shape parses");
+        let read = session_from(
+            "chat:andruide-machine-beelink",
+            reqwest::StatusCode::OK,
+            TRANSCRIPT_FIXTURE,
+        )
+        .expect("the live shape parses");
         assert_eq!(read.messages.len(), 2);
         let fault = session_from("x", reqwest::StatusCode::INTERNAL_SERVER_ERROR, "boom")
             .expect_err("a 500 is still a fault");
-        assert!(fault.contains("500"), "the status rides in the message: {fault}");
+        assert!(
+            fault.contains("500"),
+            "the status rides in the message: {fault}"
+        );
     }
 
     // work_8442b857dd: meta.activity and per-turn turn_activity must parse
@@ -2731,7 +3014,9 @@ mod tests {
         let meta = read.meta.expect("the meta block lands");
         // work_8442b857dd: meta / turn_activity stay Option<serde_json::Value>, so the
         // tests index through Value rather than assuming typed activity structs.
-        let acts = meta["activity"].as_array().expect("the activity array lands");
+        let acts = meta["activity"]
+            .as_array()
+            .expect("the activity array lands");
         assert_eq!(acts.len(), 1);
         assert_eq!(acts[0]["label"], "deploy");
         let turns = read.messages[0]
@@ -2749,7 +3034,10 @@ mod tests {
             .expect("a bare turn_activity envelope-less turn parses");
         // work_8442b857dd: tolerant Value shape — index, don't deref assumed structs.
         assert_eq!(
-            raw.turn_activity.as_ref().and_then(|v| v.as_array()).expect("array lands")[0]["label"],
+            raw.turn_activity
+                .as_ref()
+                .and_then(|v| v.as_array())
+                .expect("array lands")[0]["label"],
             "poll"
         );
     }

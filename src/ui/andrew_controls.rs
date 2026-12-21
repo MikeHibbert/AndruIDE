@@ -22,7 +22,7 @@ use super::input::TextInput;
 use super::kit::{Button, ButtonStyle, card, spinner};
 use super::overview::page;
 use super::root::Root;
-use super::theme::{ActiveTheme, mono_font, Theme};
+use super::theme::{ActiveTheme, Theme, mono_font};
 use crate::api;
 use crate::fleet::model::Machine;
 use crate::valley::{CostCurrent, DailyCeiling, LiveCapacity, PoolState, QueueCeiling};
@@ -78,11 +78,23 @@ impl Root {
             (pool, queue, daily, capacity, cost)
         });
         let task = cx.spawn(async move |this, cx| {
-            let (pool, queue, daily, capacity, cost) = job
-                .await
-                .unwrap_or_else(|e| (Err(e.to_string()), Err(e.to_string()), Err(e.to_string()), Err(e.to_string()), None));
+            let (pool, queue, daily, capacity, cost) = job.await.unwrap_or_else(|e| {
+                (
+                    Err(e.to_string()),
+                    Err(e.to_string()),
+                    Err(e.to_string()),
+                    Err(e.to_string()),
+                    None,
+                )
+            });
             let result = match (pool, queue, daily, capacity) {
-                (Ok(pool), Ok(queue), Ok(daily), Ok(capacity)) => Ok(Controls { pool, queue, daily, capacity, cost }),
+                (Ok(pool), Ok(queue), Ok(daily), Ok(capacity)) => Ok(Controls {
+                    pool,
+                    queue,
+                    daily,
+                    capacity,
+                    cost,
+                }),
                 (Err(e), _, _, _) => Err(format!("the pool: {e}")),
                 (_, Err(e), _, _) => Err(format!("the dispatch ceiling: {e}")),
                 (_, _, Err(e), _) => Err(format!("the daily ceiling: {e}")),
@@ -104,7 +116,10 @@ impl Root {
         let loading = matches!(self.controls, Some(Load::Loading));
         let failed = matches!(self.controls, Some(Load::Failed(_)));
         let window = if failed { RETRY_SECS } else { STALE_SECS };
-        let stale = self.controls.is_none() || self.controls_at.is_some_and(|t| t.elapsed().as_secs() > window);
+        let stale = self.controls.is_none()
+            || self
+                .controls_at
+                .is_some_and(|t| t.elapsed().as_secs() > window);
         if !loading && stale {
             self.load_controls(cx);
         }
@@ -126,7 +141,12 @@ impl Root {
     }
 
     /// The box for one lever, filled with its live value when it is made.
-    fn controls_input(&mut self, lever: Lever, initial: String, cx: &mut Context<Self>) -> gpui::Entity<TextInput> {
+    fn controls_input(
+        &mut self,
+        lever: Lever,
+        initial: String,
+        cx: &mut Context<Self>,
+    ) -> gpui::Entity<TextInput> {
         let slot = match lever {
             Lever::Pool => &mut self.controls_pool_input,
             Lever::Queue => &mut self.controls_queue_input,
@@ -160,39 +180,53 @@ impl Root {
             return;
         }
         let valley = self.valley_client();
-        let save: std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send>> = match lever {
-            Lever::Pool => match typed.parse::<i64>() {
-                Ok(size) if (1..=64).contains(&size) => Box::pin(async move { valley.set_pool(size).await.map(|_| ()) }),
-                Ok(_) => {
-                    self.controls_say("Andrew takes 1 to 64 workers.".into(), true, cx);
-                    return;
-                }
-                Err(_) => {
-                    self.controls_say("The pool is a whole number, 1 to 64.".into(), true, cx);
-                    return;
-                }
-            },
-            Lever::Queue => match typed.parse::<i64>() {
-                Ok(ceiling) if ceiling >= 0 => Box::pin(async move { valley.set_queue_ceiling(ceiling).await.map(|_| ()) }),
-                Ok(_) => {
-                    self.controls_say("The dispatch ceiling is 0 or more.".into(), true, cx);
-                    return;
-                }
-                Err(_) => {
-                    self.controls_say("The dispatch ceiling is a whole number, 0 or more.".into(), true, cx);
-                    return;
-                }
-            },
-            Lever::Daily => match typed.parse::<f64>() {
-                Ok(ceiling) if ceiling.is_finite() && ceiling >= 0.0 => {
-                    Box::pin(async move { valley.set_daily_ceiling(ceiling).await.map(|_| ()) })
-                }
-                _ => {
-                    self.controls_say("The daily ceiling is a number, 0 or more. 0 turns the gate off.".into(), true, cx);
-                    return;
-                }
-            },
-        };
+        let save: std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send>> =
+            match lever {
+                Lever::Pool => match typed.parse::<i64>() {
+                    Ok(size) if (1..=64).contains(&size) => {
+                        Box::pin(async move { valley.set_pool(size).await.map(|_| ()) })
+                    }
+                    Ok(_) => {
+                        self.controls_say("Andrew takes 1 to 64 workers.".into(), true, cx);
+                        return;
+                    }
+                    Err(_) => {
+                        self.controls_say("The pool is a whole number, 1 to 64.".into(), true, cx);
+                        return;
+                    }
+                },
+                Lever::Queue => match typed.parse::<i64>() {
+                    Ok(ceiling) if ceiling >= 0 => {
+                        Box::pin(async move { valley.set_queue_ceiling(ceiling).await.map(|_| ()) })
+                    }
+                    Ok(_) => {
+                        self.controls_say("The dispatch ceiling is 0 or more.".into(), true, cx);
+                        return;
+                    }
+                    Err(_) => {
+                        self.controls_say(
+                            "The dispatch ceiling is a whole number, 0 or more.".into(),
+                            true,
+                            cx,
+                        );
+                        return;
+                    }
+                },
+                Lever::Daily => match typed.parse::<f64>() {
+                    Ok(ceiling) if ceiling.is_finite() && ceiling >= 0.0 => {
+                        Box::pin(async move { valley.set_daily_ceiling(ceiling).await.map(|_| ()) })
+                    }
+                    _ => {
+                        self.controls_say(
+                            "The daily ceiling is a number, 0 or more. 0 turns the gate off."
+                                .into(),
+                            true,
+                            cx,
+                        );
+                        return;
+                    }
+                },
+            };
         let job = self.engine.runtime().spawn(save);
         let task = cx.spawn(async move |this, cx| {
             let result = job.await.unwrap_or_else(|e| Err(e.to_string()));
@@ -243,7 +277,13 @@ impl Root {
         }
         let base = cfg.base_url.trim().to_string();
         let rest = base.split("://").nth(1).unwrap_or(base.as_str());
-        rest.split('/').next().unwrap_or("").split(':').next().unwrap_or("").to_string()
+        rest.split('/')
+            .next()
+            .unwrap_or("")
+            .split(':')
+            .next()
+            .unwrap_or("")
+            .to_string()
     }
 
     /// Restarts Andrew's core: refuses while a run is active, arms, then sends
@@ -253,7 +293,11 @@ impl Root {
         let running = match &self.controls {
             Some(Load::Ready(c)) => c.capacity.busy_slots(),
             _ => {
-                self.controls_say("Read the controls first: the restart must see 0 active runs.".into(), true, cx);
+                self.controls_say(
+                    "Read the controls first: the restart must see 0 active runs.".into(),
+                    true,
+                    cx,
+                );
                 return;
             }
         };
@@ -297,7 +341,8 @@ impl Root {
         let job = engine.runtime().spawn({
             let engine = engine.clone();
             async move {
-                api::wait_operation(&engine, op, Duration::from_secs(RESTART_WAIT_SECS), |_| {}).await
+                api::wait_operation(&engine, op, Duration::from_secs(RESTART_WAIT_SECS), |_| {})
+                    .await
             }
         });
         let named = machine.name.clone();
@@ -416,7 +461,11 @@ impl Root {
                         .p(px(14.))
                         .flex_col()
                         .gap(px(4.))
-                        .child(div().text_size(px(13.)).child("The valley is out of reach."))
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .child("The valley is out of reach."),
+                        )
                         .child(div().text_size(px(12.)).text_color(theme.warning).child(e)),
                 );
             }
@@ -428,7 +477,11 @@ impl Root {
                     &theme,
                     "Workers",
                     format!("{} now", pool.pool_size),
-                    if pool.source.is_empty() { "the pool Andrew reports".to_string() } else { format!("source: {}", pool.source) },
+                    if pool.source.is_empty() {
+                        "the pool Andrew reports".to_string()
+                    } else {
+                        format!("source: {}", pool.source)
+                    },
                     "How many jobs Andrew works at once. 1 to 64.",
                     Lever::Pool,
                     pool.pool_size.to_string(),
@@ -447,7 +500,15 @@ impl Root {
                 body = body.child(self.lever_card(
                     &theme,
                     "Daily spend ceiling",
-                    format!("{:.2} {}", daily.ceiling, if daily.currency.is_empty() { "USD" } else { daily.currency.as_str() }),
+                    format!(
+                        "{:.2} {}",
+                        daily.ceiling,
+                        if daily.currency.is_empty() {
+                            "USD"
+                        } else {
+                            daily.currency.as_str()
+                        }
+                    ),
                     "0 turns the gate off".to_string(),
                     "The most a day may cost. The spend gate and every kick read this same number.",
                     Lever::Daily,
@@ -479,15 +540,36 @@ impl Root {
             .flex()
             .flex_col()
             .gap(px(2.))
-            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child(name))
-            .child(div().text_size(px(10.5)).text_color(theme.text_placeholder).child(help))
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::MEDIUM)
+                    .child(name),
+            )
+            .child(
+                div()
+                    .text_size(px(10.5))
+                    .text_color(theme.text_placeholder)
+                    .child(help),
+            )
             .child(
                 div()
                     .flex()
                     .items_end()
                     .gap(px(6.))
-                    .child(div().text_size(px(18.)).font_weight(FontWeight::SEMIBOLD).font_family(mono_font()).child(value))
-                    .child(div().text_size(px(10.5)).text_color(theme.text_placeholder).child(sub)),
+                    .child(
+                        div()
+                            .text_size(px(18.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .font_family(mono_font())
+                            .child(value),
+                    )
+                    .child(
+                        div()
+                            .text_size(px(10.5))
+                            .text_color(theme.text_placeholder)
+                            .child(sub),
+                    ),
             );
         card(theme)
             .p(px(14.))
@@ -503,7 +585,9 @@ impl Root {
                     .child(
                         Button::new(SharedString::from(format!("controls-save-{name}")), "Save")
                             .style(ButtonStyle::Primary)
-                            .on_click(cx.listener(move |this, _, _, cx| this.controls_save(lever, cx))),
+                            .on_click(
+                                cx.listener(move |this, _, _, cx| this.controls_save(lever, cx)),
+                            ),
                     ),
             )
             .into_any_element()
@@ -511,11 +595,12 @@ impl Root {
 
     /// Today's money in the valley's own words (`GET /cost/current`).
     fn controls_money_card(&self, theme: &Theme, cost: Option<&CostCurrent>) -> AnyElement {
-        let mut card = card(theme)
-            .p(px(14.))
-            .flex_col()
-            .gap(px(3.))
-            .child(div().text_size(px(13.)).font_weight(FontWeight::MEDIUM).child("Today's money"));
+        let mut card = card(theme).p(px(14.)).flex_col().gap(px(3.)).child(
+            div()
+                .text_size(px(13.))
+                .font_weight(FontWeight::MEDIUM)
+                .child("Today's money"),
+        );
         match cost {
             Some(cost) => {
                 card = card.child(
@@ -523,15 +608,23 @@ impl Root {
                         .text_size(px(17.))
                         .font_weight(FontWeight::SEMIBOLD)
                         .font_family(mono_font())
-                        .text_color(if cost.over_ceiling { theme.warning } else { theme.text })
+                        .text_color(if cost.over_ceiling {
+                            theme.warning
+                        } else {
+                            theme.text
+                        })
                         .child(cost.line()),
                 );
                 if cost.over_ceiling {
-                    card = card.child(
-                        div().text_size(px(11.5)).text_color(theme.warning).child("Today is at or over the ceiling: the spend gate is holding new kicks."),
-                    );
+                    card = card.child(div().text_size(px(11.5)).text_color(theme.warning).child(
+                        "Today is at or over the ceiling: the spend gate is holding new kicks.",
+                    ));
                 }
-                let basis = if cost.today.cost_basis.is_empty() { "no basis".to_string() } else { cost.today.cost_basis.clone() };
+                let basis = if cost.today.cost_basis.is_empty() {
+                    "no basis".to_string()
+                } else {
+                    cost.today.cost_basis.clone()
+                };
                 card = card.child(detail(
                     theme,
                     format!(
@@ -540,7 +633,10 @@ impl Root {
                         cost.today.total_tokens,
                         basis,
                         if cost.today.unpriced_calls > 0 {
-                            format!(" · {} calls Andrew could not price", cost.today.unpriced_calls)
+                            format!(
+                                " · {} calls Andrew could not price",
+                                cost.today.unpriced_calls
+                            )
                         } else {
                             String::new()
                         }
@@ -558,7 +654,12 @@ impl Root {
     }
 
     /// The restart: which machine, what would be interrupted, and two presses.
-    fn controls_restart_card(&mut self, theme: &Theme, c: &Controls, cx: &mut Context<Self>) -> AnyElement {
+    fn controls_restart_card(
+        &mut self,
+        theme: &Theme,
+        c: &Controls,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let running = c.capacity.busy_slots();
         let chosen = self.controls_host();
         let machines: Vec<(String, String)> = self
@@ -580,7 +681,11 @@ impl Root {
             let pick = id.clone();
             chips = chips.child(
                 Button::new(SharedString::from(format!("controls-host-{id}")), name)
-                    .style(if on { ButtonStyle::Primary } else { ButtonStyle::Ghost })
+                    .style(if on {
+                        ButtonStyle::Primary
+                    } else {
+                        ButtonStyle::Ghost
+                    })
                     .on_click(cx.listener(move |this, _, _, cx| {
                         this.controls_machine = Some(pick.clone());
                         cx.notify();
@@ -610,7 +715,10 @@ impl Root {
 }
 
 fn detail(theme: &Theme, text: impl Into<SharedString>) -> gpui::Div {
-    div().text_size(px(11.5)).text_color(theme.text_muted).child(text.into())
+    div()
+        .text_size(px(11.5))
+        .text_color(theme.text_muted)
+        .child(text.into())
 }
 
 #[cfg(test)]
@@ -623,7 +731,11 @@ mod tests {
             ceiling: 10.0,
             currency: "USD".into(),
             remaining: Some(7.08),
-            today: crate::valley::CostToday { cost_display: 2.92, cost_usd: 2.92, ..Default::default() },
+            today: crate::valley::CostToday {
+                cost_display: 2.92,
+                cost_usd: 2.92,
+                ..Default::default()
+            },
             ..Default::default()
         };
         assert_eq!(cost.line(), "$2.92 of $10.00 USD today · $7.08 left");
@@ -631,7 +743,11 @@ mod tests {
 
     #[test]
     fn an_off_ceiling_is_named_not_faked() {
-        let cost = CostCurrent { ceiling: 0.0, currency: "USD".into(), ..Default::default() };
+        let cost = CostCurrent {
+            ceiling: 0.0,
+            currency: "USD".into(),
+            ..Default::default()
+        };
         assert_eq!(cost.line(), "$0.00 today, no ceiling set");
         assert_eq!(cost.remaining, None);
     }
