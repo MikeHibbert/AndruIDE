@@ -849,9 +849,9 @@ mod tests {
         let capacity = LiveCapacity {
             pool_size: 3,
             slots: vec![
-                CapacitySlot { running: Some("work_a".into()) },
-                CapacitySlot { running: None },
-                CapacitySlot { running: Some("work_b".into()) },
+                CapacitySlot { running: Some("work_a".into()), ..Default::default() },
+                CapacitySlot { running: None, ..Default::default() },
+                CapacitySlot { running: Some("work_b".into()), ..Default::default() },
             ],
             ..Default::default()
         };
@@ -874,7 +874,7 @@ mod tests {
     #[test]
     fn a_running_item_the_board_does_not_list_still_shows() {
         let capacity = LiveCapacity {
-            slots: vec![CapacitySlot { running: Some("work_gone".into()) }],
+            slots: vec![CapacitySlot { running: Some("work_gone".into()), ..Default::default() }],
             ..Default::default()
         };
         let groups = group_running(&capacity, &[]);
@@ -888,8 +888,8 @@ mod tests {
     fn two_projects_stay_apart_and_sort_by_name() {
         let capacity = LiveCapacity {
             slots: vec![
-                CapacitySlot { running: Some("work_z".into()) },
-                CapacitySlot { running: Some("work_a".into()) },
+                CapacitySlot { running: Some("work_z".into()), ..Default::default() },
+                CapacitySlot { running: Some("work_a".into()), ..Default::default() },
             ],
             ..Default::default()
         };
@@ -905,8 +905,8 @@ mod tests {
     fn an_empty_slot_is_not_a_job() {
         let capacity = LiveCapacity {
             slots: vec![
-                CapacitySlot { running: None },
-                CapacitySlot { running: Some("   ".into()) },
+                CapacitySlot { running: None, ..Default::default() },
+                CapacitySlot { running: Some("   ".into()), ..Default::default() },
             ],
             ..Default::default()
         };

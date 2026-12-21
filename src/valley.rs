@@ -2046,7 +2046,7 @@ pub struct CapacitySlot {
     // WHY (work_79b7721ebe): the FILTERS cards read the lane's live pause
     // state from this strip, never from a local cache.
     #[serde(default)]
-    pub project: String,
+    pub project: Option<String>,
     #[serde(default)]
     pub paused: Option<bool>,
     /// The item the slot holds; null when idle.

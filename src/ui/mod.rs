@@ -1,15 +1,18 @@
 //! The native window, built with GPUI (Zed's UI framework).
 
 mod about;
-mod agent_list;
-mod andrew_controls;
-mod campfires;
-mod command;
-mod triage;
-mod teach;
+mod acp_session;
 mod activity;
-mod cloud_dialog;
+mod agent_list;
+mod andrew_chat;
+mod andrew_controls;
 mod assets;
+mod campfires;
+mod cloud_dialog;
+mod command;
+mod compose;
+mod desktop;
+mod desktop_keys;
 mod detail;
 mod dialogs;
 mod files;
@@ -23,47 +26,51 @@ mod logs;
 mod menu;
 mod mission;
 mod mission_jobs;
-mod notify;
 mod move_dialog;
+mod notify;
 mod overview;
 mod palette;
 mod panes;
 mod ports;
-mod desktop;
-mod desktop_keys;
-mod sessions;
-mod compose;
-mod services;
-mod share;
-mod settings;
-mod shortcuts;
-mod terminal;
-mod theme;
-mod tray;
+mod root;
 mod run;
 mod schedule_dialog;
 mod schedules;
+mod services;
+mod sessions;
+mod settings;
+mod share;
+mod shortcuts;
+mod teach;
+mod terminal;
+mod theme;
+mod themes;
+mod tray;
+mod triage;
 mod updates;
 mod usage;
 mod valley;
 mod valley_item;
 mod valley_scene;
-mod acp_session;
-mod andrew_chat;
 mod vm_dialog;
-mod themes;
 mod workspaces;
-mod root;
 
 use std::sync::Arc;
 
-use gpui::{App, Application, Bounds, Focusable, TitlebarOptions, WindowBounds, WindowOptions, point, prelude::*, px, size};
+use gpui::{
+    App, Application, Bounds, Focusable, TitlebarOptions, WindowBounds, WindowOptions, point,
+    prelude::*, px, size,
+};
 
 use crate::fleet::Engine;
-use theme::Appearance;
 use root::{Quit, Root};
+use theme::Appearance;
 
-pub fn run(engine: Arc<Engine>, initial_view: Option<String>, listener: Option<crate::instance::Listener>) {
+pub fn run(
+    engine: Arc<Engine>,
+    initial_view: Option<String>,
+    listener: Option<crate::instance::Listener>,
+) {
     if !engine.is_demo() {
         std::thread::spawn(crate::renamed::retire_old_app);
     }
@@ -77,12 +84,23 @@ pub fn run(engine: Arc<Engine>, initial_view: Option<String>, listener: Option<c
         });
     }
     // After starting over (see `start_afresh`): the page the window was on.
-    let initial_view = match (initial_view, std::env::var("ANDRUIDE_REOPEN_VIEW").ok().filter(|v| !v.is_empty())) {
+    let initial_view = match (
+        initial_view,
+        std::env::var("ANDRUIDE_REOPEN_VIEW")
+            .ok()
+            .filter(|v| !v.is_empty()),
+    ) {
         (Some(view), Some(page)) => Some(format!("{view},{page}")),
         (view, page) => view.or(page),
     };
     // What a test run asked of its windows, for when one opens again.
-    let window_options = initial_view.as_deref().map(|v| v.split(',').map(str::trim).filter(|p| p.starts_with("size:") || p.starts_with("display:") || *p == "tray").collect::<Vec<_>>().join(","));
+    let window_options = initial_view.as_deref().map(|v| {
+        v.split(',')
+            .map(str::trim)
+            .filter(|p| p.starts_with("size:") || p.starts_with("display:") || *p == "tray")
+            .collect::<Vec<_>>()
+            .join(",")
+    });
     let mut view = initial_view;
     let mut reopened = 0;
     loop {
@@ -109,7 +127,11 @@ const REOPENS_PER_PROCESS: u32 = 12;
 fn run_app(engine: Arc<Engine>, initial_view: Option<String>) {
     let app = Application::new().with_assets(assets::Assets);
     // Share links (andruide://join?server=...#...) opened with AndruIDE.
-    app.on_open_urls(|urls| urls.into_iter().filter(|u| u.starts_with("andruide://join")).for_each(|url| command(AppCommand::Join(url))));
+    app.on_open_urls(|urls| {
+        urls.into_iter()
+            .filter(|u| u.starts_with("andruide://join"))
+            .for_each(|url| command(AppCommand::Join(url)))
+    });
     // The Dock icon clicked, or AndruIDE opened again, with no window showing.
     app.on_reopen(show_main_window);
     app.run(move |cx: &mut App| {
@@ -134,7 +156,8 @@ fn run_app(engine: Arc<Engine>, initial_view: Option<String>) {
             crate::share::host::stop_all();
             #[cfg(windows)]
             tray::stop();
-            cx.background_executor().timer(std::time::Duration::from_millis(90))
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(90))
         })
         .detach();
         root::bind_app_actions(cx);
@@ -142,7 +165,11 @@ fn run_app(engine: Arc<Engine>, initial_view: Option<String>) {
         updates::start(engine.clone(), cx);
         // A test window (`--view display:builtin`) doesn't add an icon, unless
         // it's there to test the icon (`--view tray`).
-        let has_token = |token: &str| initial_view.as_deref().is_some_and(|v| v.split(',').any(|p| p.trim() == token));
+        let has_token = |token: &str| {
+            initial_view
+                .as_deref()
+                .is_some_and(|v| v.split(',').any(|p| p.trim() == token))
+        };
         if wants_tray && (!has_token("display:builtin") || has_token("tray")) {
             tray::start(engine.clone(), cx);
         }
@@ -200,18 +227,34 @@ fn open_main_window(engine: Arc<Engine>, view: Option<&str>, cx: &mut App) -> Op
     let wants_builtin = has_token("display:builtin");
     let display = wants_builtin.then(|| builtin_display(cx)).flatten();
     // No bigger than the screen it opens on (a laptop's, a VM's 1280×800).
-    let screen = display.and_then(|id| cx.find_display(id)).or_else(|| cx.primary_display()).map(|d| d.bounds().size);
+    let screen = display
+        .and_then(|id| cx.find_display(id))
+        .or_else(|| cx.primary_display())
+        .map(|d| d.bounds().size);
     let (w, h) = match screen {
         // (Room for Windows' taskbar, the Dock, a panel.)
-        Some(s) => (w.min(f32::from(s.width) * 0.94).max(640.), h.min(f32::from(s.height) * 0.86).max(480.)),
+        Some(s) => (
+            w.min(f32::from(s.width) * 0.94).max(640.),
+            h.min(f32::from(s.height) * 0.86).max(480.),
+        ),
         None => (w, h),
     };
     let left = left_as_it_was().lock().unwrap().take();
-    let bounds = left.as_ref().and_then(|l| l.bounds).unwrap_or_else(|| WindowBounds::Windowed(Bounds::centered(display, size(px(w), px(h)), cx)));
+    let bounds = left.as_ref().and_then(|l| l.bounds).unwrap_or_else(|| {
+        WindowBounds::Windowed(Bounds::centered(display, size(px(w), px(h)), cx))
+    });
     let titlebar = if cfg!(target_os = "macos") {
-        TitlebarOptions { title: Some("AndruIDE".into()), appears_transparent: true, traffic_light_position: Some(point(px(16.), px(19.))) }
+        TitlebarOptions {
+            title: Some("AndruIDE".into()),
+            appears_transparent: true,
+            traffic_light_position: Some(point(px(16.), px(19.))),
+        }
     } else {
-        TitlebarOptions { title: Some("AndruIDE".into()), appears_transparent: false, traffic_light_position: None }
+        TitlebarOptions {
+            title: Some("AndruIDE".into()),
+            appears_transparent: false,
+            traffic_light_position: None,
+        }
     };
     let window = cx.open_window(
         WindowOptions {
@@ -235,7 +278,10 @@ fn open_main_window(engine: Arc<Engine>, view: Option<&str>, cx: &mut App) -> Op
             window.focus(&view_entity.focus_handle(cx));
             if let Some(v) = view {
                 // Comma-separated, e.g. "theme:gruvbox-light,machine:mac-studio".
-                view_entity.update(cx, |ws, cx| v.split(',').for_each(|v| ws.open_view(v.trim(), window, cx)));
+                view_entity.update(cx, |ws, cx| {
+                    v.split(',')
+                        .for_each(|v| ws.open_view(v.trim(), window, cx))
+                });
             }
             if let Some(left) = left {
                 view_entity.update(cx, |root, cx| root.go_back_to(left, window, cx));
@@ -262,7 +308,12 @@ fn open_main_window(engine: Arc<Engine>, view: Option<&str>, cx: &mut App) -> Op
             return None;
         }
     };
-    cx.set_global(MainWindow { handle: window, engine, takes_focus: !wants_builtin, options: view.map(str::to_string) });
+    cx.set_global(MainWindow {
+        handle: window,
+        engine,
+        takes_focus: !wants_builtin,
+        options: view.map(str::to_string),
+    });
     Some(())
 }
 
@@ -280,7 +331,9 @@ impl gpui::Global for MainWindow {}
 
 /// Brings the main window back as it was left, in front of the others.
 fn show_main_window(cx: &mut App) {
-    let Some(main) = cx.try_global::<MainWindow>() else { return };
+    let Some(main) = cx.try_global::<MainWindow>() else {
+        return;
+    };
     let (handle, takes_focus) = (main.handle, main.takes_focus);
     let shown = handle.update(cx, |root, window, cx| {
         order_in(window);
@@ -291,7 +344,13 @@ fn show_main_window(cx: &mut App) {
     if shown.is_err() {
         let (engine, options) = (main_engine(cx), cx.global::<MainWindow>().options.clone());
         // Only its window options: `go_back_to` finds the page.
-        let options = options.map(|o| o.split(',').map(str::trim).filter(|p| p.starts_with("display:")).collect::<Vec<_>>().join(","));
+        let options = options.map(|o| {
+            o.split(',')
+                .map(str::trim)
+                .filter(|p| p.starts_with("display:"))
+                .collect::<Vec<_>>()
+                .join(",")
+        });
         let _ = open_main_window(engine, options.as_deref(), cx);
     }
     if takes_focus {
@@ -320,8 +379,14 @@ pub(crate) enum AppCommand {
 
 /// They wait in a queue, because they can come with no app running to take them
 /// (on Linux, with the window closed), and a number changes for each.
-fn commands() -> &'static (std::sync::Mutex<std::collections::VecDeque<AppCommand>>, tokio::sync::watch::Sender<u64>) {
-    static COMMANDS: std::sync::OnceLock<(std::sync::Mutex<std::collections::VecDeque<AppCommand>>, tokio::sync::watch::Sender<u64>)> = std::sync::OnceLock::new();
+fn commands() -> &'static (
+    std::sync::Mutex<std::collections::VecDeque<AppCommand>>,
+    tokio::sync::watch::Sender<u64>,
+) {
+    static COMMANDS: std::sync::OnceLock<(
+        std::sync::Mutex<std::collections::VecDeque<AppCommand>>,
+        tokio::sync::watch::Sender<u64>,
+    )> = std::sync::OnceLock::new();
     COMMANDS.get_or_init(|| (Default::default(), tokio::sync::watch::Sender::new(0)))
 }
 
@@ -340,7 +405,9 @@ fn run_command(next: AppCommand, cx: &mut App) {
         AppCommand::Show => show_main_window(cx),
         AppCommand::OpenSession(id) => {
             show_main_window(cx);
-            with_root(cx, |root, window, cx| root.navigate(root::Route::Session(id), window, cx));
+            with_root(cx, |root, window, cx| {
+                root.navigate(root::Route::Session(id), window, cx)
+            });
         }
         AppCommand::Join(url) => {
             show_main_window(cx);
@@ -351,11 +418,15 @@ fn run_command(next: AppCommand, cx: &mut App) {
         }
         AppCommand::Settings => {
             show_main_window(cx);
-            with_root(cx, |root, window, cx| root.navigate(root::Route::Settings, window, cx));
+            with_root(cx, |root, window, cx| {
+                root.navigate(root::Route::Settings, window, cx)
+            });
         }
         AppCommand::CheckForUpdates => {
             show_main_window(cx);
-            with_root(cx, |root, window, cx| root.navigate(root::Route::About, window, cx));
+            with_root(cx, |root, window, cx| {
+                root.navigate(root::Route::About, window, cx)
+            });
             if cx.has_global::<MainWindow>() {
                 updates::check_now(main_engine(cx), cx);
             }
@@ -411,7 +482,11 @@ fn wait_to_reopen(engine: &Engine) -> bool {
                     return true;
                 }
             }
-            gone_since = if tray::available() { None } else { gone_since.or(Some(std::time::Instant::now())) };
+            gone_since = if tray::available() {
+                None
+            } else {
+                gone_since.or(Some(std::time::Instant::now()))
+            };
             if gone_since.is_some_and(|at| at.elapsed() >= TRAY_GONE_FOR) {
                 return true;
             }
@@ -428,12 +503,25 @@ fn wait_to_reopen(engine: &Engine) -> bool {
 #[cfg(target_os = "linux")]
 fn start_afresh() {
     use std::os::unix::process::CommandExt;
-    let Ok(exe) = std::env::current_exe() else { return };
-    let mut view = left_as_it_was().lock().unwrap().as_ref().map(root::Left::as_view).unwrap_or_default();
+    let Ok(exe) = std::env::current_exe() else {
+        return;
+    };
+    let mut view = left_as_it_was()
+        .lock()
+        .unwrap()
+        .as_ref()
+        .map(root::Left::as_view)
+        .unwrap_or_default();
     view.retain(|v| !v.is_empty());
     // (Without a share link it was opened with: that one's been dealt with.)
-    let args: Vec<_> = std::env::args_os().skip(1).filter(|a| !a.to_string_lossy().starts_with("andruide://")).collect();
-    let error = std::process::Command::new(exe).args(args).env("ANDRUIDE_REOPEN_VIEW", view.join(",")).exec();
+    let args: Vec<_> = std::env::args_os()
+        .skip(1)
+        .filter(|a| !a.to_string_lossy().starts_with("andruide://"))
+        .collect();
+    let error = std::process::Command::new(exe)
+        .args(args)
+        .env("ANDRUIDE_REOPEN_VIEW", view.join(","))
+        .exec();
     tracing::warn!("starting over: {error}");
 }
 
@@ -479,13 +567,20 @@ fn hide_main_window(window: &mut gpui::Window, cx: &mut App) {
     let handle = window.window_handle();
     cx.spawn(async move |cx| {
         for _ in 0..50 {
-            cx.background_executor().timer(std::time::Duration::from_millis(100)).await;
-            if !handle.update(cx, |_, window, _| window.is_fullscreen()).unwrap_or(false) {
+            cx.background_executor()
+                .timer(std::time::Duration::from_millis(100))
+                .await;
+            if !handle
+                .update(cx, |_, window, _| window.is_fullscreen())
+                .unwrap_or(false)
+            {
                 break;
             }
         }
         // (The animation may still be finishing.)
-        cx.background_executor().timer(std::time::Duration::from_millis(700)).await;
+        cx.background_executor()
+            .timer(std::time::Duration::from_millis(700))
+            .await;
         let _ = handle.update(cx, |_, window, cx| order_out(window, cx));
     })
     .detach();
@@ -497,8 +592,12 @@ fn order_out(window: &gpui::Window, cx: &App) {
     use objc::runtime::Object;
     use objc::{msg_send, sel, sel_impl};
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    let Ok(handle) = HasWindowHandle::window_handle(window) else { return };
-    let RawWindowHandle::AppKit(h) = handle.as_raw() else { return };
+    let Ok(handle) = HasWindowHandle::window_handle(window) else {
+        return;
+    };
+    let RawWindowHandle::AppKit(h) = handle.as_raw() else {
+        return;
+    };
     let view = h.ns_view.as_ptr() as *mut Object;
     let ns_window: *mut Object = unsafe { msg_send![view, window] };
     if ns_window.is_null() {
@@ -517,14 +616,18 @@ fn order_out(window: &gpui::Window, cx: &App) {
 fn window_hwnd(window: &gpui::Window) -> Option<*mut std::ffi::c_void> {
     use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     let handle = HasWindowHandle::window_handle(window).ok()?;
-    let RawWindowHandle::Win32(h) = handle.as_raw() else { return None };
+    let RawWindowHandle::Win32(h) = handle.as_raw() else {
+        return None;
+    };
     Some(h.hwnd.get() as *mut std::ffi::c_void)
 }
 
 #[cfg(windows)]
 fn order_out(window: &gpui::Window, cx: &App) {
     use windows_sys::Win32::UI::WindowsAndMessaging::{SW_HIDE, ShowWindow};
-    let Some(hwnd) = window_hwnd(window) else { return };
+    let Some(hwnd) = window_hwnd(window) else {
+        return;
+    };
     // (As on a Mac: not from in here. It would change which window is active.)
     let hwnd = hwnd as usize;
     cx.foreground_executor()
@@ -575,7 +678,14 @@ pub(crate) fn pasteboard_state() -> Option<(i64, bool)> {
                     continue;
                 }
                 let name = std::ffi::CStr::from_ptr(utf8).to_string_lossy();
-                if ["org.nspasteboard.ConcealedType", "org.nspasteboard.TransientType", "org.nspasteboard.AutoGeneratedType", "com.agilebits.onepassword"].contains(&name.as_ref()) {
+                if [
+                    "org.nspasteboard.ConcealedType",
+                    "org.nspasteboard.TransientType",
+                    "org.nspasteboard.AutoGeneratedType",
+                    "com.agilebits.onepassword",
+                ]
+                .contains(&name.as_ref())
+                {
                     private = true;
                 }
             }
@@ -590,8 +700,16 @@ pub(crate) fn pasteboard_state() -> Option<(i64, bool)> {
 /// the clipboard every few hundred milliseconds, in other programs' way.)
 #[cfg(windows)]
 pub(crate) fn pasteboard_state() -> Option<(i64, bool)> {
-    use windows_sys::Win32::System::DataExchange::{GetClipboardSequenceNumber, IsClipboardFormatAvailable, RegisterClipboardFormatW};
-    let private = ["ExcludeClipboardContentFromMonitorProcessing", "CanIncludeInClipboardHistory", "CanUploadToCloudClipboard"].iter().any(|name| {
+    use windows_sys::Win32::System::DataExchange::{
+        GetClipboardSequenceNumber, IsClipboardFormatAvailable, RegisterClipboardFormatW,
+    };
+    let private = [
+        "ExcludeClipboardContentFromMonitorProcessing",
+        "CanIncludeInClipboardHistory",
+        "CanUploadToCloudClipboard",
+    ]
+    .iter()
+    .any(|name| {
         let wide: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
         let format = unsafe { RegisterClipboardFormatW(wide.as_ptr()) };
         format != 0 && unsafe { IsClipboardFormatAvailable(format) } != 0
@@ -611,7 +729,9 @@ pub(crate) fn pasteboard_state() -> Option<(i64, bool)> {
 /// changes Tailscale's settings.
 pub(crate) fn open_tailscale() {
     #[cfg(target_os = "macos")]
-    let _ = std::process::Command::new("open").args(["-a", "Tailscale"]).spawn();
+    let _ = std::process::Command::new("open")
+        .args(["-a", "Tailscale"])
+        .spawn();
     #[cfg(windows)]
     let _ = std::process::Command::new(r"C:\Program Files\Tailscale\tailscale-ipn.exe").spawn();
 }
@@ -628,7 +748,10 @@ fn builtin_display(cx: &App) -> Option<gpui::DisplayId> {
     unsafe extern "C" {
         fn CGDisplayIsBuiltin(display: u32) -> i32;
     }
-    cx.displays().into_iter().map(|d| d.id()).find(|id| unsafe { CGDisplayIsBuiltin(u32::from(*id)) != 0 })
+    cx.displays()
+        .into_iter()
+        .map(|d| d.id())
+        .find(|id| unsafe { CGDisplayIsBuiltin(u32::from(*id)) != 0 })
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -654,8 +777,12 @@ pub(crate) fn title_bar_press(e: &gpui::MouseDownEvent, window: &mut gpui::Windo
         use objc::runtime::Object;
         use objc::{class, msg_send, sel, sel_impl};
         use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-        let Ok(handle) = HasWindowHandle::window_handle(&*window) else { return };
-        let RawWindowHandle::AppKit(h) = handle.as_raw() else { return };
+        let Ok(handle) = HasWindowHandle::window_handle(&*window) else {
+            return;
+        };
+        let RawWindowHandle::AppKit(h) = handle.as_raw() else {
+            return;
+        };
         let view = h.ns_view.as_ptr() as *mut Object;
         let ns_window: *mut Object = msg_send![view, window];
         let app: *mut Object = msg_send![class!(NSApplication), sharedApplication];
@@ -672,3 +799,5 @@ mod command_bar; // Phase 2.1: Ctrl+K command bar (work_1d0c4e55f3) — verbs ov
 // Phase 2.4 triage console lane-merge module (work_2313783ea2) — unified
 // failures/wakes/verdicts listing with transcript deep links, no-shame framing.
 pub mod triage_console;
+
+mod filters; // work_79b7721ebe: the FILTERS cards (All / Andrew / Internal) — Father's 21 Dec 2026 mockup
