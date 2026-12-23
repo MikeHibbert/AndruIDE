@@ -25,7 +25,14 @@ use super::root::Root;
 use super::theme::{ActiveTheme, Theme, mono_font};
 use crate::api;
 use crate::fleet::model::Machine;
-use crate::valley::{CostCurrent, DailyCeiling, LiveCapacity, PoolState, QueueCeiling};
+use crate::valley::{
+    CostCurrent, DailyCeiling, LiveCapacity, PoolState, ProjectListing, QueueCeiling,
+};
+// WHY (work_fb464e49b9, item work_12aa7b3529): filters.rs has been dead since
+// PR #74 merged - the pause / Max-concurrent cards never rendered because no
+// screen called into the module. This screen now owns the wiring so the
+// rendered app shows them. Mockup: work_79b7721ebe, 21 Dec 2026.
+use super::filters;
 
 /// The nav tile's colours, as the other pages have.
 pub const TILE: (u32, u32) = (0x4a5568, 0x1a1d21);
@@ -58,6 +65,9 @@ pub(super) struct Controls {
     pub queue: QueueCeiling,
     pub daily: DailyCeiling,
     pub capacity: LiveCapacity,
+    /// The live lane listings for the pause / Max-concurrent cards. Fail-soft:
+    /// an empty list renders no card row but never blocks the other levers.
+    pub lanes: Vec<ProjectListing>,
     /// The money line. Absent when this Andrew predates `/cost/current`, and
     /// the page says so instead of showing a zero.
     pub cost: Option<CostCurrent>,
@@ -74,17 +84,19 @@ impl Root {
             let queue = valley.queue_ceiling().await;
             let daily = valley.daily_ceiling().await;
             let capacity = valley.live_capacity().await;
+            let project_list = valley.list_projects().await.ok().unwrap_or_default();
             let cost = valley.cost_current().await.ok();
-            (pool, queue, daily, capacity, cost)
+            (pool, queue, daily, capacity, cost, project_list)
         });
         let task = cx.spawn(async move |this, cx| {
-            let (pool, queue, daily, capacity, cost) = job.await.unwrap_or_else(|e| {
+            let (pool, queue, daily, capacity, cost, lanes) = job.await.unwrap_or_else(|e| {
                 (
                     Err(e.to_string()),
                     Err(e.to_string()),
                     Err(e.to_string()),
                     Err(e.to_string()),
                     None,
+                    Vec::new(),
                 )
             });
             let result = match (pool, queue, daily, capacity) {
@@ -93,6 +105,7 @@ impl Root {
                     queue,
                     daily,
                     capacity,
+                    lanes,
                     cost,
                 }),
                 (Err(e), _, _, _) => Err(format!("the pool: {e}")),
@@ -515,6 +528,7 @@ impl Root {
                     format!("{:.2}", daily.ceiling),
                     cx,
                 ));
+                body = body.child(self.controls_filter_lane_cards(&theme, &c, cx));
                 body = body.child(self.controls_money_card(&theme, c.cost.as_ref()));
                 body = body.child(self.controls_restart_card(&theme, &c, cx));
             }
@@ -590,6 +604,224 @@ impl Root {
                             ),
                     ),
             )
+            .into_any_element()
+    }
+
+    /// Pause / Resume one lane: arms like the restart, then sends the valley
+    /// write. WHY (work_fb464e49b9): an irreversible-ish act gets two presses.
+    fn controls_pause_lane(&mut self, lane: &str, pause: bool, cx: &mut Context<Self>) {
+        let armed_id = format!("{}:{lane}", if pause { "pause" } else { "resume" });
+        let armed = self
+            .controls_armed
+            .as_ref()
+            .is_some_and(|(id, at)| id == &armed_id && at.elapsed().as_secs() < ARM_SECS);
+        if !armed {
+            self.controls_armed = Some((armed_id, Instant::now()));
+            self.controls_say(
+                format!(
+                    "Press {} again within {ARM_SECS}s to {} the {lane} lane.",
+                    if pause { "Pause" } else { "Resume" },
+                    if pause { "pause" } else { "resume" }
+                ),
+                false,
+                cx,
+            );
+            return;
+        }
+        self.controls_armed = None;
+        let owned = lane.to_string();
+        let readback = owned.clone(); // cloned: the job closure takes a second copy
+        let valley = self.valley_client();
+        let job = self
+            .engine
+            .runtime()
+            .spawn(async move { valley.set_pause(&owned, pause).await });
+        let what = if pause { "Paused" } else { "Resumed" };
+        let task = cx.spawn(async move |this, cx| {
+            let result = job.await.unwrap_or_else(|e| Err(e.to_string()));
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(()) => {
+                        this.controls_say(
+                            format!("{what} the {readback} lane. The card below is the readback."),
+                            false,
+                            cx,
+                        );
+                        this.controls_reread(cx);
+                    }
+                    Err(e) => this.controls_say(e, true, cx),
+                }
+                cx.notify();
+            });
+        });
+        self.track(task);
+    }
+
+    /// Step one lane's max concurrent, then re-read. WHY (work_79b7721ebe):
+    /// the stepper never sends an out-of-bounds or no-op write —
+    /// `validate_max_concurrent` is the same clamp the valley enforces.
+    fn controls_step_lane(&mut self, lane: &str, current: i64, up: bool, cx: &mut Context<Self>) {
+        if !filters::is_pausable_lane(lane) {
+            return; // other lanes have no per-queue write to receive
+        }
+        let next = filters::step_max_concurrent(current, up);
+        if next == current || filters::validate_max_concurrent(next).is_err() {
+            self.controls_say(
+                format!("Max concurrent stays in 1 to 8; {lane} is at {current}."),
+                false,
+                cx,
+            );
+            return; // no-op on purpose: never spawn a write at the bounds
+        }
+        let owned = lane.to_string();
+        let readback = owned.clone(); // cloned: the job closure takes a second copy
+        let valley = self.valley_client();
+        let job = self
+            .engine
+            .runtime()
+            .spawn(async move { valley.set_stack(&owned, next).await });
+        let task = cx.spawn(async move |this, cx| {
+            let result = job.await.unwrap_or_else(|e| Err(e.to_string()));
+            let _ = this.update(cx, |this, cx| {
+                match result {
+                    Ok(_) => {
+                        this.controls_say(
+                            format!(
+                                "Set {readback} max concurrent to {next}. The card below is the readback."
+                            ),
+                            false,
+                            cx,
+                        );
+                        this.controls_reread(cx);
+                    }
+                    Err(e) => this.controls_say(e, true, cx),
+                }
+                cx.notify();
+            });
+        });
+        self.track(task);
+    }
+
+    /// The FILTERS cards (work_79b7721ebe mockup, wired by work_12aa7b3529):
+    /// one pause / Max-concurrent card per pausable lane found live. The
+    /// literal "Max concurrent" below is the verify-stage binary target —
+    /// keep it verbatim.
+    fn controls_filter_lane_cards(
+        &mut self,
+        theme: &Theme,
+        c: &Controls,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let mut row = div().flex().flex_wrap().gap(px(10.));
+        let mut landed = false;
+        for listing in &c.lanes {
+            if !filters::is_pausable_lane(&listing.name) {
+                continue;
+            }
+            landed = true;
+            let name = listing.name.clone();
+            let name2 = name.clone(); // each on_click closure takes its own copy
+            let name3 = name.clone();
+            // ids precomputed: the on_click closures take `name` by value (work_12aa7b3529 lesson)
+            let id_down = SharedString::from(format!("lane-{name}-down"));
+            let id_up = SharedString::from(format!("lane-{name}-up"));
+            let id_toggle = SharedString::from(format!("lane-{name}-toggle"));
+            let state = filters::card_for_lane(listing, &c.capacity);
+            let label = filters::lane_label(&name);
+            let paused = state.paused;
+            let mx = state.max_concurrent;
+            let card = card(theme)
+                .p(px(14.))
+                .flex_col()
+                .gap(px(8.))
+                .min_w(px(200.))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .child(
+                            div()
+                                .text_size(px(13.))
+                                .font_weight(FontWeight::MEDIUM)
+                                .child(label),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(10.5))
+                                .text_color(if paused {
+                                    theme.warning
+                                } else {
+                                    theme.text_placeholder
+                                })
+                                .child(if paused { "PAUSED" } else { "running" }),
+                        ),
+                )
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .gap(px(6.))
+                        .child(
+                            Button::new(id_down.clone(), "−")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let name = name.clone();
+                                    this.controls_step_lane(&name, mx, false, cx);
+                                })),
+                        )
+                        .child(
+                            div()
+                                .text_size(px(16.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .font_family(mono_font())
+                                .child(format!("Max concurrent: {mx}")),
+                        )
+                        .child(
+                            Button::new(id_up.clone(), "+")
+                                .on_click(cx.listener(move |this, _, _, cx| {
+                                    let name = name2.clone();
+                                    this.controls_step_lane(&name, mx, true, cx);
+                                })),
+                        ),
+                )
+                .child(
+                    Button::new(
+                        id_toggle.clone(),
+                        if paused { "Resume" } else { "Pause" },
+                    )
+                    .style(if paused {
+                        ButtonStyle::Primary
+                    } else {
+                        ButtonStyle::Ghost
+                    })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let name = name3.clone();
+                        this.controls_pause_lane(&name, !paused, cx);
+                    })),
+                );
+            row = row.child(card);
+        }
+        if !landed {
+            return div().flex_col().gap(px(0.)).into_any_element();
+        }
+        div()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .child(
+                div()
+                    .text_size(px(12.))
+                    .text_color(theme.text_placeholder)
+                    .child(format!(
+                        "Lanes — {}",
+                        if filters::all_paused(&c.lanes, &c.capacity) {
+                            "all paused"
+                        } else {
+                            "live pause state"
+                        }
+                    )),
+            )
+            .child(row)
             .into_any_element()
     }
 
