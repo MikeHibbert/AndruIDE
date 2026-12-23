@@ -1368,6 +1368,25 @@ impl Valley {
             .map_err(|e| format!("The lanes read isn't the shape we expect: {e}"))
     }
 
+    /// Every lane with its live pause state and saved stack
+    /// (`GET /projects`). WHY (work_12aa7b3529, Father 23 Dec 2026): the
+    /// board's Pause cards need `paused` for every lane, including
+    /// `andrew-internal`; `/work/live-capacity` reports `paused` only for the
+    /// lanes that hold worker slots, and drops `andrew-internal` entirely.
+    /// `/projects` lists all lanes with their live `paused` flag.
+    pub async fn lanes(&self) -> Result<Vec<LaneListing>, String> {
+        if !self.configured() {
+            return Err(NOT_CONFIGURED.into());
+        }
+        let resp = self
+            .get("/projects")
+            .await
+            .map_err(|e| format!("The lanes read: {e}"))?;
+        resp.json::<Vec<LaneListing>>()
+            .await
+            .map_err(|e| format!("The lanes read isn't the shape we expect: {e}"))
+    }
+
     /// Pauses or resumes one lane (`POST /work/projects/{p}/pause`). The
     /// All card loops this over `list_projects()` names — no lane name is
     /// ever cached app-side.
@@ -1472,6 +1491,18 @@ pub struct ProjectListing {
     pub stack: StackState,
     #[serde(default)]
     pub slots: SlotCount,
+}
+
+/// One lane from `GET /projects`: its saved stack and its LIVE pause state
+/// (work_12aa7b3529 — the Pause cards read this, never a local cache).
+#[derive(Debug, Clone, Default, Deserialize)]
+pub struct LaneListing {
+    #[serde(default)]
+    pub name: String,
+    #[serde(default)]
+    pub stack: StackState,
+    #[serde(default)]
+    pub paused: bool,
 }
 
 /// A lane's saved stack mode: one worker by default, 1 + depth when stacked.
