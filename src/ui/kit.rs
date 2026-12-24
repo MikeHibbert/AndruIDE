@@ -10,6 +10,7 @@ use gpui::{
 };
 
 use super::theme::{ActiveTheme, mono_font, Theme};
+use gpui::Stateful;
 
 pub fn icon(name: &str, size: f32, color: Hsla) -> Svg {
     svg().path(SharedString::from(format!("icons/{name}.svg"))).size(px(size)).flex_none().text_color(color)
@@ -663,6 +664,55 @@ impl Render for Tooltip {
                     .child(self.text.clone()),
             )
     }
+}
+
+/// How far an iOS-style toggle's thumb sits from its track's left edge.
+/// WHY a pure helper (work_fb464e49b9): the geometry is testable without a
+/// render pass.
+pub fn toggle_thumb(on: bool) -> f32 {
+    if on {
+        20.
+    } else {
+        2.
+    }
+}
+
+/// An iOS-style Pause toggle (Father's 21 Dec 2026 mockup, work_2ed3398330):
+/// a rounded track with a thumb, ON in the accent color. A click carries only
+/// the new value; the caller reads the live state back (controls_reread).
+pub fn toggle(
+    theme: &Theme,
+    id: impl Into<ElementId>,
+    on: bool,
+    on_click: impl Fn(&bool, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .cursor_pointer()
+        .on_click(move |_, w, cx| on_click(&!on, w, cx))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .w(px(46.))
+                .h(px(26.))
+                .rounded_full()
+                .bg(if on { theme.accent } else { theme.canvas.opacity(0.65) })
+                .border_1()
+                .border_color(if on { theme.accent } else { theme.border_variant })
+                .child(
+                    // A pure helper for the position so the geometry is unit-testable.
+                    div()
+                        .flex_none()
+                        .ml(px(toggle_thumb(on)))
+                        .size(px(24.))
+                        .rounded_full()
+                        .bg(theme.accent_text)
+                        .border_1()
+                        .border_color(theme.border_variant),
+                ),
+        )
 }
 
 /// A checkbox row; `on_toggle` receives the new value.
