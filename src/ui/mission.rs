@@ -19,7 +19,7 @@ use super::github::Load;
 use super::kit::{Button, card, spinner};
 use super::root::{Root, Route};
 use super::theme::{mono_font, Theme};
-use crate::valley::{CostCurrent, LiveCapacity, RunHealth, Valley, WorkStats};
+use crate::valley::{CostCurrent, LaneListing, LiveCapacity, PoolState, RunHealth, Valley, WorkStats};
 
 /// What one pass of the strip reads. Both are cheap server reads: /work/stats
 /// is 0.2 KB and ~17 ms, live-capacity a few KB (measured 20 Nov 2026).
@@ -31,6 +31,13 @@ pub(super) struct Mission {
     /// read. None on an Andrew older than that route; the card then says only
     /// what the capacity read carried.
     pub cost: Option<CostCurrent>,
+    /// The lanes with their live pause state and saved stack, and the global
+    /// pool. WHY (work_12aa7b3529, Father 23 Dec 2026): the Pause / Max
+    /// concurrent cards now live on the Work Board, so the board's own read
+    /// carries them. Both are best effort: a failed read shows no lane cards,
+    /// not an error.
+    pub lanes: Vec<LaneListing>,
+    pub pool: PoolState,
 }
 
 /// How often the strip re-reads. Short enough that the burn is the day's real
@@ -63,14 +70,25 @@ impl Root {
             // Best effort: this Andrew may predate the route. The strip keeps
             // drawing the burn it got rather than failing the whole read.
             let cost = valley.cost_current().await.ok();
-            (stats, capacity, cost)
+            // Best effort too (work_12aa7b3529): the lane cards fail soft.
+            let lanes = valley.lanes().await.unwrap_or_default();
+            let pool = valley.pool().await.unwrap_or_default();
+            (stats, capacity, cost, lanes, pool)
         });
         let task = cx.spawn(async move |this, cx| {
-            let (stats, capacity, cost) = job
+            let (stats, capacity, cost, lanes, pool) = job
                 .await
-                .unwrap_or_else(|e| (Err(e.to_string()), Err(e.to_string()), None));
+                .unwrap_or_else(|e| {
+                    (Err(e.to_string()), Err(e.to_string()), None, Vec::new(), PoolState::default())
+                });
             let result = match (stats, capacity) {
-                (Ok(stats), Ok(capacity)) => Ok(Mission { stats, capacity, cost }),
+                (Ok(stats), Ok(capacity)) => Ok(Mission {
+                    stats,
+                    capacity,
+                    cost,
+                    lanes,
+                    pool,
+                }),
                 (Err(e), _) => Err(format!("the stats: {e}")),
                 (_, Err(e)) => Err(format!("the capacity: {e}")),
             };

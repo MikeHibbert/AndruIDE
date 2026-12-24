@@ -7,15 +7,25 @@
 // PUT /work/pool via `ValleyClient::set_pool`), so the UI is a thin surface —
 // docs/andruide-status.md. No app-side copy of lane state is ever kept: every
 // displayed value comes from a live read (`list_projects` + `live_capacity`),
-// and every write is followed by a readback (`controls_reread` discipline).
+// and every write is followed by a readback.
+//
+// WHY on the Work Board (work_12aa7b3529, Father 23 Dec 2026): the cards were
+// first wired into the Controls page by mistake. Father pointed at the Work
+// Board's filter row: the cards belong there, above the project and lane
+// chips, and not on the Controls page.
 
-use crate::valley::{LiveCapacity, ProjectListing, stack_from_max_concurrent};
+use crate::valley::{LaneListing, stack_from_max_concurrent};
 
 /// The two lanes the valley serves a per-queue pause/stack write for. The All
 /// card derives its lane list live from `list_projects()`, never from here
 /// (Father, 21 Dec 2026: names come from the valley, never a local list).
 pub const LANE_ANDREW: &str = "andrew";
 pub const LANE_INTERNAL: &str = "andrew-internal";
+/// The card key for the All card (it writes every pausable lane and the pool).
+pub const ALL_CARD: &str = "all";
+/// The pool (`PUT /work/pool`) accepts 1 to 64; the All card steps this range.
+pub const POOL_MIN: i64 = 1;
+pub const POOL_MAX: i64 = 64;
 
 /// Display title for a lane card ("Internal", not the raw slug).
 pub fn lane_label(name: &str) -> &'static str {
@@ -34,27 +44,26 @@ pub fn is_pausable_lane(name: &str) -> bool {
     name == LANE_ANDREW || name == LANE_INTERNAL
 }
 
-/// A lane's live pause flag from the live-capacity strip. WHY
-/// (work_79b7721ebe): `GET /work/projects` carries the *saved* stack but not
-/// the pause flag; `GET /work/live-capacity`'s `CapacitySlot.paused` does, so
-/// the card reads pause state from there, never from a local cache.
-pub fn lane_paused(live: &LiveCapacity, lane: &str) -> bool {
-    live.slots
-        .iter()
-        .any(|s| s.project.as_deref() == Some(lane) && s.paused == Some(true))
+/// A lane's live pause flag from the live project list. WHY (work_79b7721ebe,
+/// corrected by work_12aa7b3529): `GET /work/projects` carries the *saved*
+/// stack but not the pause flag; `/work/live-capacity` carries `paused` only
+/// for lanes with worker slots (it drops `andrew-internal`), while
+/// `GET /projects` lists every lane with its live `paused` flag. The card reads
+/// pause state from that list, never from a local cache.
+pub fn lane_paused(lanes: &[LaneListing], lane: &str) -> bool {
+    lanes.iter().any(|p| p.name == lane && p.paused)
 }
 
-/// The All card's aggregate: every lane is paused (and at least one lane is pausable). WHY (work_79b7721ebe): the
-/// All card shows the state its one toggle will restore on all lanes, so it
-/// is strict AND across the pausable lanes found live.
-pub fn all_paused(lanes: &[ProjectListing], live: &LiveCapacity) -> bool {
-    let count = lanes.iter().filter(|p| is_pausable_lane(&p.name)).count();
-    count > 0
-        && lanes
-            .iter()
-            .map(|p| p.name.as_str())
-            .filter(|n| is_pausable_lane(n))
-            .all(|n| lane_paused(live, n))
+/// The All card's aggregate: every pausable lane is paused (and at least one
+/// pausable lane exists). WHY (work_79b7721ebe): the All card shows the state
+/// its one toggle will restore on all lanes, so it is strict AND across the
+/// pausable lanes found live.
+pub fn all_paused(lanes: &[LaneListing]) -> bool {
+    let pausable: Vec<&LaneListing> = lanes
+        .iter()
+        .filter(|p| is_pausable_lane(&p.name))
+        .collect();
+    !pausable.is_empty() && pausable.iter().all(|p| p.paused)
 }
 
 /// Next max-concurrent after a stepper press, clamped to the valley's
@@ -72,6 +81,24 @@ pub fn validate_max_concurrent(n: i64) -> Result<(), String> {
     stack_from_max_concurrent(n).map(|_| ())
 }
 
+/// Next pool size after the All card's stepper, clamped to the valley's range
+/// (1..=64, the same bounds `PUT /work/pool` accepts). WHY (work_12aa7b3529):
+/// the All card writes the global pool, not one lane's stack, so it uses the
+/// pool bounds and never emits a value the backend would refuse.
+pub fn step_pool_size(current: i64, up: bool) -> i64 {
+    let next = if up { current + 1 } else { current - 1 };
+    next.clamp(POOL_MIN, POOL_MAX)
+}
+
+/// Validate a pool size before a write.
+pub fn validate_pool_size(n: i64) -> Result<(), String> {
+    if (POOL_MIN..=POOL_MAX).contains(&n) {
+        Ok(())
+    } else {
+        Err(format!("The pool is 1 to {POOL_MAX}; {n} is refused"))
+    }
+}
+
 /// One card's snapshot, built live. WHY (work_79b7721ebe): acceptance 1 — the
 /// cards render live pause state and effective max concurrent; nothing here
 /// outlives the read that produced it.
@@ -81,10 +108,10 @@ pub struct CardState {
     pub max_concurrent: i64,
 }
 
-/// Build a per-lane card from the live listing + the live-capacity strip.
-pub fn card_for_lane(p: &ProjectListing, live: &LiveCapacity) -> CardState {
+/// Build a per-lane card from the live lane listing.
+pub fn card_for_lane(p: &LaneListing) -> CardState {
     CardState {
-        paused: lane_paused(live, &p.name),
+        paused: p.paused,
         max_concurrent: p.stack.effective(),
     }
 }
@@ -92,7 +119,7 @@ pub fn card_for_lane(p: &ProjectListing, live: &LiveCapacity) -> CardState {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::valley::{CapacitySlot, SlotCount, StackState};
+    use crate::valley::StackState;
 
     // WHY (work_79b7721ebe): acceptance 3 — Rust unit tests cover the new
     // max-concurrent bounds and lane-name handling.
@@ -138,48 +165,52 @@ mod tests {
         assert!(matches!(lane_label("andrew"), "Andrew"));
     }
 
-    fn lane(name: &str, enabled: bool, depth: usize) -> ProjectListing {
-        ProjectListing {
+    fn lane(name: &str, enabled: bool, depth: usize, paused: bool) -> LaneListing {
+        LaneListing {
             name: name.to_string(),
             stack: StackState { enabled, depth },
-            slots: SlotCount { count: 1 },
+            paused,
         }
     }
 
     #[test]
     fn effective_max_concurrent_comes_from_stack() {
-        let live = LiveCapacity::default();
         assert_eq!(
-            card_for_lane(&lane("andrew", false, 0), &live).max_concurrent,
+            card_for_lane(&lane("andrew", false, 0, false)).max_concurrent,
             1
         );
         assert_eq!(
-            card_for_lane(&lane("andrew", true, 3), &live).max_concurrent,
+            card_for_lane(&lane("andrew", true, 3, false)).max_concurrent,
             4
         );
     }
 
     #[test]
-    fn pause_state_comes_from_live_capacity_not_saved_stack() {
-        let lanes = vec![lane("andrew", false, 0), lane("andrew-internal", false, 0)];
-        let mut live = LiveCapacity::default();
-        live.slots = vec![CapacitySlot {
-            project: Some("andrew".into()),
-            paused: Some(true),
-            running: None,
-        }];
-        assert!(lane_paused(&live, "andrew"));
-        assert!(!lane_paused(&live, "andrew-internal"));
+    fn pause_state_comes_from_the_live_lane_list() {
+        let mut lanes = vec![
+            lane("andrew", false, 0, true),
+            lane("andrew-internal", false, 0, false),
+        ];
+        assert!(lane_paused(&lanes, "andrew"));
+        assert!(!lane_paused(&lanes, "andrew-internal"));
+        assert!(card_for_lane(&lanes[0]).paused);
         assert!(
-            !all_paused(&lanes, &live),
+            !all_paused(&lanes),
             "one lane running is not 'all paused'"
         );
-        live.slots.push(CapacitySlot {
-            project: Some("andrew-internal".into()),
-            paused: Some(true),
-            running: None,
-        });
-        assert!(all_paused(&lanes, &live));
-        assert!(!all_paused(&[], &live), "no lanes is not 'all paused'");
+        lanes[1].paused = true;
+        assert!(all_paused(&lanes));
+        assert!(!all_paused(&[]), "no lanes is not 'all paused'");
+    }
+
+    #[test]
+    fn all_card_steps_the_pool_bounds() {
+        assert_eq!(step_pool_size(1, false), 1);
+        assert_eq!(step_pool_size(64, true), 64);
+        assert_eq!(step_pool_size(3, true), 4);
+        assert_eq!(step_pool_size(3, false), 2);
+        assert!(validate_pool_size(0).is_err());
+        assert!(validate_pool_size(65).is_err());
+        assert!(validate_pool_size(3).is_ok());
     }
 }

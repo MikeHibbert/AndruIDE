@@ -452,6 +452,11 @@ impl Root {
         // the operator, then act. No shortcut: it takes the keyboard when
         // clicked (Father's Ctrl+Space is speech to text).
         body = body.child(self.render_command_bar(&theme, cx));
+        // The lane Pause / Max concurrent cards (Father's 23 Dec 2026 ask,
+        // work_12aa7b3529): they belong on the Work Board beside the lane
+        // filters, not on the Controls page. Built before the board's borrow
+        // so they can trigger a fresh read on a write.
+        body = body.child(self.valley_lane_cards(&theme, cx));
         // Join-a-valley (Father, 12 Nov 2026: "Join a valley" first run):
         // the paste box is created once, before the state match borrows it.
         let need_join = matches!(self.valley_data.as_ref(), Some(Load::Failed(e)) if e == "not-configured");
