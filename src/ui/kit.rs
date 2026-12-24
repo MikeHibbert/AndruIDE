@@ -215,7 +215,7 @@ pub fn tile_in(look: Look, icon_name: &str, from: u32, to: u32, size: f32) -> Di
 
 /// The color halfway between two 0xRRGGBB colors.
 fn mix(a: u32, b: u32) -> u32 {
-    let ch = |shift: u32| (((a >> shift) & 0xff) + ((b >> shift) & 0xff)) / 2 << shift;
+    let ch = |shift: u32| ((((a >> shift) & 0xff) + ((b >> shift) & 0xff)) / 2) << shift; // WHY work_2ed3398330: clippy precedence parenthesisation (declared-work discipline, 19 Sep 2026)
     ch(16) | ch(8) | ch(0)
 }
 

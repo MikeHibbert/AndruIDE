@@ -115,10 +115,10 @@ pub fn browse_valleys(listen: Duration) -> Vec<ValleyHost> {
             let host = s.get_hostname().trim_end_matches('.').to_string();
             let product = s.get_property_val_str("product").unwrap_or("Campfire valley").to_string();
             let port = s.get_port();
+            // WHY (discipline 19 Sep 2026): clippy never_loop deny fix - take the first v4 address instead of a break-loop.
             let mut addr = host.clone();
-            for ip in s.get_addresses_v4() {
+            if let Some(ip) = s.get_addresses_v4().into_iter().next() {
                 addr = ip.to_string();
-                break;
             }
             if addr.is_empty() {
                 continue;
