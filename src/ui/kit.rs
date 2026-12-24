@@ -758,3 +758,23 @@ pub fn rows_of(items: Vec<gpui::AnyElement>, per_row: usize, gap: f32) -> Div {
     }
     div().flex().flex_col().gap(px(gap)).children(rows)
 }
+
+#[cfg(test)]
+mod tests {
+    use super::toggle_thumb;
+
+    // work_2ed3398330: the iOS-style toggle thumb must sit flush-left when
+    // OFF and clear of the track's right edge when ON.
+    #[test]
+    fn toggle_thumb_off_sits_at_track_start() {
+        assert_eq!(toggle_thumb(false), 2.);
+    }
+
+    #[test]
+    fn toggle_thumb_on_clears_the_right_edge() {
+        // track 46 + thumb 24 + ml 20 = 90 > 46, so ON shows the thumb at the
+        // far end; the exact clipping is GPUI's job, the offset is geometry.
+        assert_eq!(toggle_thumb(true), 20.);
+        assert!(toggle_thumb(true) > toggle_thumb(false));
+    }
+}
