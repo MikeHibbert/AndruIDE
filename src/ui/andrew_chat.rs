@@ -881,15 +881,64 @@ impl Root {
             .p(px(10.))
             .gap(px(6.))
             .child(section_title(theme, "His conversations", None))
+            // WHY (work work_e3900ee645, 25 Dec 2026): gpui 0.2.2 ships no
+            // scrollbar for div-based scroll boxes, so the indicator is a
+            // thin overlay thumb drawn from the scroll handle's offset: it
+            // reads offset.y against max_offset.y each frame, sizes the
+            // thumb from the content/track ratio, and only shows itself
+            // when the rows actually overflow the 480px panel ceiling.
             .child(
-                div()
-                    .id("mc-sess-rows")
-                    .flex()
-                    .flex_col()
-                    .gap(px(6.))
-                    .max_h(px(480.))
-                    .overflow_y_scroll()
-                    .children(rows),
+                div().relative().child(
+                    div().id("mc-sess-rows-box").child(
+                        {
+                            let handle = &self.andrew_sess_scroll;
+                            // (work_e3900ee645 verify fix): gpui::Size fields are
+                            // width/height, not .y, and Pixels has no Mul<Pixels>,
+                            // so the ratio math runs in f32 and converts back.
+                            let offset = handle.offset().y;
+                            let max_off = handle.max_offset().height;
+                            let clamped_h = px(480.);
+                            let track = clamped_h;
+                            let total_content = clamped_h + max_off; // clamped height + hidden remainder
+                            let overflow = max_off > px(0.);
+                            let thumb_h = if overflow { px((f32::from(track) / f32::from(total_content) * f32::from(track)).max(24.).min(f32::from(track))) } else { px(0.) };
+                            let frac = if overflow { (f32::from(offset) / f32::from(max_off)).clamp(0., 1.) } else { 0. };
+                            div()
+                                .absolute()
+                                .right_0()
+                                .top_0()
+                                .bottom_0()
+                                .w(px(6.))
+                                .when(overflow, |bar| {
+                                    bar.child(
+                                        div()
+                                            .absolute()
+                                            .top((track - thumb_h) * frac)
+                                            .h(thumb_h)
+                                            .w(px(6.))
+                                            .rounded(px(3.))
+                                            .bg(theme.text_placeholder.opacity(0.55)),
+                                    )
+                                })
+                        },
+                    ).child(
+                        // WHY the rows box keeps its own scroll container, unchanged
+                        // from the 12 Dec fix (Father: "it doesnt scroll ... the
+                        // session list"): the card must not become the scroll box.
+                        div()
+                            .id("mc-sess-rows")
+                            .flex()
+                            .flex_col()
+                            .gap(px(6.))
+                            .max_h(px(480.))
+                            .overflow_y_scroll()
+                    // WHY (work work_e3900ee645, 25 Dec 2026): track the
+                    // handle so the scrollbar overlay can read its offset
+                    // and show that the panel overflows.
+                    .track_scroll(&self.andrew_sess_scroll)
+                            .children(rows),
+                    ),
+                ),
             )
             .into_any_element()
     }

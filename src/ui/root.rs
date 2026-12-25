@@ -693,6 +693,11 @@ pub struct Root {
     /// scroll the chat"): the chat page stopped scrolling itself so the
     /// composer can stay put, so its last turn scrolls this to the bottom.
     pub(super) andrew_talk_scroll: ScrollHandle,
+    /// The session-list ("His conversations") scroll. WHY (work
+    /// work_e3900ee645, 25 Dec 2026): the panel scrolled but gave no sign
+    /// that more rows exist; the handle's offset drives the visible
+    /// scrollbar indicator drawn beside the rows.
+    pub(super) andrew_sess_scroll: ScrollHandle,
     /// The microphone, while Father is talking to Andrew (src/voice.rs).
     /// One at a time: the next press stops it and sends what it heard.
     pub(super) andrew_mic: Option<crate::voice::Mic>,
@@ -1011,6 +1016,7 @@ impl Root {
             andrew_graph: None,
             andrew_turn_facts: std::collections::HashMap::new(),
             andrew_talk_scroll: ScrollHandle::new(),
+            andrew_sess_scroll: ScrollHandle::new(),
             andrew_mic: None,
             andrew_flight: None,
             andrew_prefill: None,
