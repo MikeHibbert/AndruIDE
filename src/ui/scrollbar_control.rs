@@ -17,7 +17,11 @@
 //! conversations" (`andrew_sess_scroll`), both via `scrollbar_overlay`.
 
 use gpui::{
+<<<<<<< HEAD
     div, point, relative, px, size, App, ClickEvent, Div, DragMoveEvent, ElementId, Entity,
+=======
+    div, relative, px, size, App, ClickEvent, Div, DragMoveEvent, ElementId, Entity,
+>>>>>>> 5ff651e (wip(work_board_worker): execute_build.implement sub-verse incomplete (not green) — (REDO ABANDONED: 20 consecutive rounds without a single file write. This was a repair verse, and a r)
     InteractiveElement, IntoElement, MouseDownEvent, MouseButton, ParentElement, Pixels,
     Render, ScrollHandle, SharedString, Styled, Window, rems,
 };
@@ -46,11 +50,19 @@ pub fn scrollbar_geometry(
         return (px(0.0), px(MIN_THUMB_PX));
     }
     let content = vp + max;
+<<<<<<< HEAD
     let thumb_h = vp * (vp / content);
     let travel: f32 = (vp - f32::from(thumb_h)).clamp(0.0, vp);
     let frac = (off / max).clamp(-1.0, 0.0); // offsets are negative
     let thumb_top = px(-frac * travel);
     (thumb_top, px(thumb_h.max(MIN_THUMB_PX)))
+=======
+    let thumb_h = (vp * (vp / content)).max(px(MIN_THUMB_PX));
+    let travel: f32 = (vp - f32::from(thumb_h)).clamp(0.0, vp);
+    let frac = (off / max).clamp(-1.0, 0.0); // offsets are negative
+    let thumb_top = px(-frac * travel);
+    (thumb_top, thumb_h)
+>>>>>>> 5ff651e (wip(work_board_worker): execute_build.implement sub-verse incomplete (not green) — (REDO ABANDONED: 20 consecutive rounds without a single file write. This was a repair verse, and a r)
 }
 
 /// Pure drag mapping: given the mouse's start Y, the offset captured at
@@ -90,12 +102,17 @@ pub fn track_page(
     if max <= 0.0 {
         return current_offset;
     }
+<<<<<<< HEAD
     let down = f32::from(clicked_y - track_top) > f32::from(thumb_center);
+=======
+    let down = (clicked_y - track_top).into::<f32>() > f32::from(thumb_center);
+>>>>>>> 5ff651e (wip(work_board_worker): execute_build.implement sub-verse incomplete (not green) — (REDO ABANDONED: 20 consecutive rounds without a single file write. This was a repair verse, and a r)
     let page = f32::from(viewport);
     let new = f32::from(current_offset) + if down { -page } else { page };
     px(new.clamp(-max, 0.0))
 }
 
+<<<<<<< HEAD
 /// Live drag state for one scrollbar, captured at thumb mouse-down and
 /// carried in a `DragState` global so the thumb's down handler and the
 /// panel's move/up handlers share it without an entity owner
@@ -268,3 +285,41 @@ mod tests {
         );
     }
 }
+=======
+/// Live drag state for one scrollbar. Held as an Entity so the mouse
+/// handlers can update it (this chat view does not have to own it).
+struct ScrollbarDrag {
+    start_y: Pixels,
+    start_offset: Pixels,
+    viewport: Pixels,
+    max_off: Pixels,
+    thumb_h: Pixels,
+}
+
+/// Marker value handed to `on_drag`; gpui requires a typed payload and a
+/// ghost view, and delivers every move as `DragMoveEvent<Tag>` on the
+/// listening element — the real drag path (div.rs: "Useful for implementing
+/// draggable UIs ... like resizing").
+struct ScrollbarDragTag;
+
+struct DragGhost;
+
+impl Render for DragGhost {
+    fn render(&mut self, _: &mut gpui::Window, _: &mut App) -> impl IntoElement {
+        gpui::empty()
+    }
+}
+
+/// Per-panel control state (currently just the in-flight drag).
+pub struct ScrollbarControl {
+    drag: Option<ScrollbarDrag>,
+}
+
+impl ScrollbarControl {
+    pub fn new() -> Entity<Self> {
+        Entity::new(gpui::Global::global(cx_unused()), Self { drag: None })
+    }
+}
+
+fn cx_unused() { panic!("placeholder") }
+>>>>>>> 5ff651e (wip(work_board_worker): execute_build.implement sub-verse incomplete (not green) — (REDO ABANDONED: 20 consecutive rounds without a single file write. This was a repair verse, and a r)
