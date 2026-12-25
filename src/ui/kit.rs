@@ -10,6 +10,7 @@ use gpui::{
 };
 
 use super::theme::{ActiveTheme, mono_font, Theme};
+use gpui::Stateful;
 
 pub fn icon(name: &str, size: f32, color: Hsla) -> Svg {
     svg().path(SharedString::from(format!("icons/{name}.svg"))).size(px(size)).flex_none().text_color(color)
@@ -214,7 +215,7 @@ pub fn tile_in(look: Look, icon_name: &str, from: u32, to: u32, size: f32) -> Di
 
 /// The color halfway between two 0xRRGGBB colors.
 fn mix(a: u32, b: u32) -> u32 {
-    let ch = |shift: u32| (((a >> shift) & 0xff) + ((b >> shift) & 0xff)) / 2 << shift;
+    let ch = |shift: u32| ((((a >> shift) & 0xff) + ((b >> shift) & 0xff)) / 2) << shift; // WHY work_2ed3398330: clippy precedence parenthesisation (declared-work discipline, 19 Sep 2026)
     ch(16) | ch(8) | ch(0)
 }
 
@@ -665,6 +666,55 @@ impl Render for Tooltip {
     }
 }
 
+/// How far an iOS-style toggle's thumb sits from its track's left edge.
+/// WHY a pure helper (work_fb464e49b9): the geometry is testable without a
+/// render pass.
+pub fn toggle_thumb(on: bool) -> f32 {
+    if on {
+        20.
+    } else {
+        2.
+    }
+}
+
+/// An iOS-style Pause toggle (Father's 21 Dec 2026 mockup, work_2ed3398330):
+/// a rounded track with a thumb, ON in the accent color. A click carries only
+/// the new value; the caller reads the live state back (controls_reread).
+pub fn toggle(
+    theme: &Theme,
+    id: impl Into<ElementId>,
+    on: bool,
+    on_click: impl Fn(&bool, &mut Window, &mut App) + 'static,
+) -> Stateful<Div> {
+    div()
+        .id(id)
+        .flex_none()
+        .cursor_pointer()
+        .on_click(move |_, w, cx| on_click(&!on, w, cx))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .w(px(46.))
+                .h(px(26.))
+                .rounded_full()
+                .bg(if on { theme.accent } else { theme.canvas.opacity(0.65) })
+                .border_1()
+                .border_color(if on { theme.accent } else { theme.border_variant })
+                .child(
+                    // A pure helper for the position so the geometry is unit-testable.
+                    div()
+                        .flex_none()
+                        .ml(px(toggle_thumb(on)))
+                        .size(px(24.))
+                        .rounded_full()
+                        .bg(theme.accent_text)
+                        .border_1()
+                        .border_color(theme.border_variant),
+                ),
+        )
+}
+
 /// A checkbox row; `on_toggle` receives the new value.
 pub fn checkbox(
     theme: &Theme,
@@ -707,4 +757,24 @@ pub fn rows_of(items: Vec<gpui::AnyElement>, per_row: usize, gap: f32) -> Div {
         rows.push(div().flex().gap(px(gap)).children(row));
     }
     div().flex().flex_col().gap(px(gap)).children(rows)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::toggle_thumb;
+
+    // work_2ed3398330: the iOS-style toggle thumb must sit flush-left when
+    // OFF and clear of the track's right edge when ON.
+    #[test]
+    fn toggle_thumb_off_sits_at_track_start() {
+        assert_eq!(toggle_thumb(false), 2.);
+    }
+
+    #[test]
+    fn toggle_thumb_on_clears_the_right_edge() {
+        // track 46 + thumb 24 + ml 20 = 90 > 46, so ON shows the thumb at the
+        // far end; the exact clipping is GPUI's job, the offset is geometry.
+        assert_eq!(toggle_thumb(true), 20.);
+        assert!(toggle_thumb(true) > toggle_thumb(false));
+    }
 }

@@ -19,11 +19,14 @@ use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px};
 
 use super::github::Load;
 use super::input::TextInput;
+// WHY(work_2ed3398330): toggle intentionally called fully-qualified as kit::toggle at the card loop;
+// an unqualified import here was reported unused by clippy (declared-work discipline).
 use super::kit::{Button, ButtonStyle, card, spinner};
 use super::overview::page;
 use super::root::Root;
 use super::theme::{ActiveTheme, Theme, mono_font};
 use crate::api;
+use crate::ui::kit;
 use crate::fleet::model::Machine;
 use crate::valley::{
     CostCurrent, DailyCeiling, LiveCapacity, PoolState, QueueCeiling,
@@ -615,11 +618,13 @@ impl Root {
         }
     }
 
-    /// Pause / Resume one lane, or every pausable lane for the All card: arms
-    /// like the restart, then sends the valley write. WHY (work_fb464e49b9):
-    /// an irreversible-ish act gets two presses. WHY the All loop
-    /// (work_12aa7b3529, Father 23 Dec 2026): the cards live on the Work Board
-    /// beside the lane filters; All pauses or resumes every pausable lane.
+    /// Pause / Resume one lane, or every pausable lane for the All card, then
+    /// sends the valley write. WHY no arm-and-confirm (Father's 21 Dec 2026
+    /// mockup, work_2ed3398330): the Pause toggle is a single reversible press
+    /// like the web board's iOS toggle; the two-press arm stays only on the
+    /// genuinely disruptive Restart. WHY the All loop (work_12aa7b3529,
+    /// Father 23 Dec 2026): the cards live on the Work Board beside the lane
+    /// filters; All pauses or resumes every pausable lane.
     fn controls_pause_lane(&mut self, lane: &str, pause: bool, cx: &mut Context<Self>) {
         let all = lane == filters::ALL_CARD;
         let targets: Vec<String> = if all {
@@ -635,27 +640,6 @@ impl Root {
             );
             return;
         }
-        let armed_id = format!("{}:{lane}", if pause { "pause" } else { "resume" });
-        let armed = self
-            .controls_armed
-            .as_ref()
-            .is_some_and(|(id, at)| id == &armed_id && at.elapsed().as_secs() < ARM_SECS);
-        if !armed {
-            self.controls_armed = Some((armed_id, Instant::now()));
-            let what = if all { "all lanes" } else { lane };
-            self.controls_say(
-                format!(
-                    "Press {} again within {ARM_SECS}s to {} {}.",
-                    if pause { "Pause" } else { "Resume" },
-                    if pause { "pause" } else { "resume" },
-                    what
-                ),
-                false,
-                cx,
-            );
-            return;
-        }
-        self.controls_armed = None;
         let readback = if all {
             "all lanes".to_string()
         } else {
@@ -873,16 +857,17 @@ impl Root {
                         ))),
                 )
                 .child(
-                    Button::new(id_toggle.clone(), if paused { "Resume" } else { "Pause" })
-                        .style(if paused {
-                            ButtonStyle::Primary
-                        } else {
-                            ButtonStyle::Ghost
-                        })
-                        .on_click(cx.listener(move |this, _, _, cx| {
+                    // iOS-style toggle per Father's 21 Dec 2026 mockup: a single
+                    // press sends the new value — no arm-and-confirm here, since
+                    // a pause is reversible (unlike Restart, which keeps the
+                    // armed two-press). Write is still followed by a read-back
+                    // inside controls_pause_lane (controls_reread discipline).
+                    kit::toggle(theme, id_toggle.clone(), paused, cx.listener(
+                        move |this, &next, _, cx| {
                             let key = key_toggle.clone();
-                            this.controls_pause_lane(&key, !paused, cx);
-                        })),
+                            this.controls_pause_lane(&key, next, cx);
+                        },
+                    )),
                 );
             row = row.child(card_el);
         }
