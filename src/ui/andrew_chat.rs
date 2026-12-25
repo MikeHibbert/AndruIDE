@@ -846,13 +846,17 @@ impl Root {
                     div().id("mc-sess-rows-box").child(
                         {
                             let handle = &self.andrew_sess_scroll;
-                            let offset = handle.offset();
-                            let max_off = handle.max_offset();
-                            let total_content = px(480.) + max_off.y; // clamped height + hidden remainder
-                            let track = px(480.);
-                            let overflow = max_off.y > px(0.);
-                            let thumb_h = if overflow { (track * track / total_content).max(px(24.)).min(track) } else { px(0.) };
-                            let frac = if overflow { (offset.y / max_off.y).clamp(0., 1.) } else { 0. };
+                            // (work_e3900ee645 verify fix): gpui::Size fields are
+                            // width/height, not .y, and Pixels has no Mul<Pixels>,
+                            // so the ratio math runs in f32 and converts back.
+                            let offset = handle.offset().y;
+                            let max_off = handle.max_offset().height;
+                            let clamped_h = px(480.);
+                            let track = clamped_h;
+                            let total_content = clamped_h + max_off; // clamped height + hidden remainder
+                            let overflow = max_off > px(0.);
+                            let thumb_h = if overflow { px((f32::from(track) / f32::from(total_content) * f32::from(track)).max(24.).min(f32::from(track))) } else { px(0.) };
+                            let frac = if overflow { (f32::from(offset) / f32::from(max_off)).clamp(0., 1.) } else { 0. };
                             div()
                                 .absolute()
                                 .right_0()
