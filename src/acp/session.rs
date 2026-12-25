@@ -33,7 +33,7 @@ fn ui_render_head(row: &UpdateRow) -> String {
     match row {
         UpdateRow::Message { text } => text.clone(),
         UpdateRow::ToolCall { card, .. } => card.clone(),
-        UpdateRow::Thought { text } => text.lines().next().unwrap_or("(thought)").to_string(),
+        UpdateRow::Thought { text, .. } => text.lines().next().unwrap_or("(thought)").to_string(),
         UpdateRow::Plan { entries } => entries
             .first()
             .map(|(label, _)| label.clone())
@@ -50,7 +50,8 @@ pub enum UpdateRow {
     /// state (work_bc9b713714, stackable drillable view).
     ToolCall { card: String, status: Option<String>, detail: Option<String>, expanded: bool },
     /// Agent thinking: collapsed first line, full text on drill-down.
-    Thought { text: String },
+    /// `expanded` is the click state, same as ToolCall (work_bc9b713714).
+    Thought { text: String, expanded: bool },
     /// Plan pane rows (kumbaya verses on Andrew's side).
     Plan { entries: Vec<(String, Option<String>)> },
 }
@@ -199,7 +200,7 @@ impl AcpSession {
             }
             "agent_thought_chunk" => {
                 if let Some(text) = u.text.filter(|t| !t.is_empty()) {
-                    self.rows.push(UpdateRow::Thought { text });
+                    self.rows.push(UpdateRow::Thought { text, expanded: false });
                 }
             }
             "plan" => {
@@ -309,8 +310,14 @@ impl AcpSession {
 /// (work_bc9b713714, second-witness rule for UI items).
 pub fn toggle_expanded(rows: Vec<UpdateRow>, idx: usize) -> Vec<UpdateRow> {
     let mut rows = rows;
-    if let Some(UpdateRow::ToolCall { expanded, .. }) = rows.get_mut(idx) {
-        *expanded = !*expanded;
+    if let Some(row) = rows.get_mut(idx) {
+        match row {
+            // Toggle both drillable row kinds (work_bc9b713714).
+            UpdateRow::ToolCall { expanded, .. } | UpdateRow::Thought { expanded, .. } => {
+                *expanded = !*expanded;
+            }
+            _ => {}
+        }
     }
     rows
 }

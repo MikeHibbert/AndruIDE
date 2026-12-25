@@ -104,7 +104,11 @@ pub fn render_row_text(row: &UpdateRow) -> String {
                 _ => base,
             }
         }
-        UpdateRow::Thought { text } => text.clone(),
+        // Collapsed: first line only; expanded: full text (work_bc9b713714).
+        UpdateRow::Thought { text, expanded } => match expanded {
+            true => text.clone(),
+            false => text.lines().next().unwrap_or("(thought)").to_string() + " …",
+        },
         UpdateRow::Plan { entries } => entries
             .iter()
             .map(|(label, step)| match step {
@@ -127,6 +131,14 @@ pub fn toggle_expanded(rows: &[UpdateRow], idx: usize) -> Vec<UpdateRow> {
             (true, UpdateRow::ToolCall { expanded, .. }) => {
                 let mut r = row.clone();
                 if let UpdateRow::ToolCall { expanded: e, .. } = &mut r {
+                    *e = !*expanded;
+                }
+                r
+            }
+            // Thought rows are drillable too (work_bc9b713714).
+            (true, UpdateRow::Thought { expanded, .. }) => {
+                let mut r = row.clone();
+                if let UpdateRow::Thought { expanded: e, .. } = &mut r {
                     *e = !*expanded;
                 }
                 r
@@ -216,6 +228,17 @@ mod tests {
         // Clicking again restores the collapsed one-liner.
         let re_collapsed_rows = toggle_expanded(&expanded_rows, 0);
         assert_eq!(render_row_text(&re_collapsed_rows[0]), collapsed);
+        // A Thought row is drillable the same way (work_bc9b713714).
+        let thought = vec![UpdateRow::Thought {
+            text: "considering the file layout\nline two of the thought".into(),
+            expanded: false,
+        }];
+        let t_collapsed = render_row_text(&thought[0]);
+        assert!(!t_collapsed.contains("line two of the thought"));
+        let t_expanded = render_row_text(&toggle_expanded(&thought, 0)[0]);
+        assert!(t_expanded.contains("line two of the thought"));
+        assert_eq!(render_row_text(&toggle_expanded(&toggle_expanded(&thought, 0), 0)[0]), t_collapsed);
+
         // Neighbouring rows are untouched by the toggle.
         let two = vec![
             rows[0].clone(),
