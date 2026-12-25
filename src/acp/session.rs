@@ -327,6 +327,7 @@ fn tool_card(t: &ToolCallUpdate) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+    use crate::ui::acp_session::render_row_text; // WHY: drillable-stack second-witness needs the render helper (work_bc9b713714)
     use crate::acp::proto::PermissionOption; // WHY: tests reference the struct unqualified; missing import caused E0422 red test build (work_cb1f4d6409-s1 cadence: cargo GREEN before staging).
 
     fn session_for_state_tests() -> AcpSession {

@@ -87,6 +87,7 @@ pub fn view(
 
 /// Text for one update row. Tool calls render as collapsed cards
 /// (`Edit path +12 -3`), never raw log lines (borrow pattern 3).
+#[doc(hidden)]
 pub fn render_row_text(row: &UpdateRow) -> String {
     match row {
         UpdateRow::Message { text } => text.clone(),
@@ -113,6 +114,26 @@ pub fn render_row_text(row: &UpdateRow) -> String {
             .collect::<Vec<_>>()
             .join(" · "),
     }
+}
+
+/// The click gesture behind the drillable stack (work_bc9b713714; Lesson 23
+/// precedent work_1f22261edd): which row is expanded, factored out as a pure
+/// state function so the named test can perform the gesture without a gpui
+/// frame. Returns the rows with `expanded` flipped on `idx`.
+pub fn toggle_expanded(rows: &[UpdateRow], idx: usize) -> Vec<UpdateRow> {
+    rows.iter()
+        .enumerate()
+        .map(|(i, row)| match (i == idx, row) {
+            (true, UpdateRow::ToolCall { expanded, .. }) => {
+                let mut r = row.clone();
+                if let UpdateRow::ToolCall { expanded: e, .. } = &mut r {
+                    *e = !*expanded;
+                }
+                r
+            }
+            _ => row.clone(),
+        })
+        .collect()
 }
 
 /// The mark glyph next to the pane title (Cydonia status-mark set):
@@ -168,6 +189,40 @@ mod tests {
         assert_eq!(render_row_text(&pane.rows[0]), "Building");
         assert_eq!(render_row_text(&pane.rows[1]), "[running] Edit src/main.rs +12 -3");
         assert!(render_row_text(&pane.rows[2]).contains("write proto"));
+    }
+
+    #[test]
+    fn activity_stack_expands_and_collapses_on_click() {
+        // The gesture, by name: click toggles a tool-call row from
+        // collapsed one-liner to full detail and back (work_bc9b713714,
+        // Lesson 23: a painted chevron that does not toggle is not done).
+        let rows = vec![
+            UpdateRow::ToolCall {
+                card: "Edit src/main.rs +12 -3".into(),
+                status: Some("running".into()),
+                detail: Some("patched 3 hunks\nfull log line 2".into()),
+                expanded: false,
+            },
+        ];
+        let collapsed = render_row_text(&rows[0]);
+        assert_eq!(collapsed, "[running] Edit src/main.rs +12 -3");
+        assert!(!collapsed.contains("patched 3 hunks"));
+
+        let expanded_rows = toggle_expanded(&rows, 0);
+        let expanded = render_row_text(&expanded_rows[0]);
+        assert!(expanded.starts_with("[running] Edit src/main.rs +12 -3"));
+        assert!(expanded.contains("full log line 2"));
+
+        // Clicking again restores the collapsed one-liner.
+        let re_collapsed_rows = toggle_expanded(&expanded_rows, 0);
+        assert_eq!(render_row_text(&re_collapsed_rows[0]), collapsed);
+        // Neighbouring rows are untouched by the toggle.
+        let two = vec![
+            rows[0].clone(),
+            UpdateRow::Message { text: "hello".into() },
+        ];
+        let toggled = toggle_expanded(&two, 1);
+        assert_eq!(render_row_text(&toggled[0]), collapsed);
     }
 
     #[test]
