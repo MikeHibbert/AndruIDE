@@ -695,15 +695,61 @@ impl Root {
                     .flex()
                     .flex_col()
                     .gap(px(10.))
-                    .child(
+                    // WHY a painted scrollbar (work_1f22261edd, Father, 12
+                    // Dec 2026 "it doesnt scroll the chat"): overflow_y_scroll
+                    // clamps the transcript but draws no visible controls, so
+                    // a long chat overflowed with no scroll affordance. gpui
+                    // 0.2.2 ships no Scrollbar component over plain scroll
+                    // divs, so the thumb is painted as an overlay beside the
+                    // box, driven by the same andrew_talk_scroll handle the
+                    // box tracks. Known limit: thumb geometry is sampled at
+                    // render time, so it can lag a frame during fast scrolls.
+                    .child({
+                        let talk_scroll = self.andrew_talk_scroll.clone();
+                        let viewport = talk_scroll.bounds().size.height;
+                        let max = talk_scroll.max_offset().height;
+                        let (thumb_top, thumb_h) = {
+                            if viewport <= px(0.) {
+                                (px(0.), px(0.))
+                            } else {
+                                let content = viewport + max;
+                                if content <= viewport {
+                                    (px(0.), viewport)
+                                } else {
+                                    let h = (viewport * (viewport / content)).max(px(24.)); // Pixels * f32 only (E0277) - thumb height as fraction of viewport work_1f22261edd
+                                    let travel = viewport - h;
+                                    let top = if max > px(0.) {
+                                        -talk_scroll.offset().y / max * travel
+                                    } else {
+                                        px(0.)
+                                    };
+                                    (top, h)
+                                }
+                            }
+                        };
                         div()
-                            .id("mc-talk")
+                            .relative()
                             .flex_1()
                             .min_h(px(0.))
-                            .overflow_y_scroll()
-                            .track_scroll(&self.andrew_talk_scroll)
-                            .child(transcript),
-                    )
+                            .child(
+                                div()
+                                    .id("mc-talk")
+                                    .size_full()
+                                    .overflow_y_scroll()
+                                    .track_scroll(&talk_scroll)
+                                    .child(transcript),
+                            )
+                            .child(
+                                div()
+                                    .absolute()
+                                    .top(thumb_top)
+                                    .right(px(3.))
+                                    .w(px(6.))
+                                    .h(thumb_h)
+                                    .rounded(px(3.))
+                                    .bg(theme.border), // work_1f22261edd landing fix: rgb() out of scope, thumb uses the file theme token (E0425)
+                            )
+                    })
                     // The task graph rides above the composer: it belongs
                     // to the turn that produced it (Father, 17 Nov 2026:
                     // "1st class control panel and chat agent").
