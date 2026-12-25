@@ -1,7 +1,7 @@
 //! The native window, built with GPUI (Zed's UI framework).
 
 mod about;
-mod acp_session;
+pub(crate) mod acp_session;
 mod activity;
 mod agent_list;
 mod andrew_chat;

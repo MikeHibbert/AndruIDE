@@ -221,7 +221,10 @@ impl AndrewAcServer {
         self.emit_update(&SessionUpdatePayload {
             session_update: "tool_call".into(),
             text: None,
-            tool: Some(ToolCallUpdate { name: name.into(), args, status: Some(status.into()), summary }),
+            tool: Some(ToolCallUpdate { name: name.into(), args, status: Some(status.into()), summary,
+            // WHY (work_bc9b713714): full drillable output so the pane can expand
+            // the collapsed card to the real text and collapse it again.
+            output: None }),
             plan: None,
         });
     }

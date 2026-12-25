@@ -33,6 +33,7 @@ fn ui_render_head(row: &UpdateRow) -> String {
     match row {
         UpdateRow::Message { text } => text.clone(),
         UpdateRow::ToolCall { card, .. } => card.clone(),
+        UpdateRow::Thought { text, .. } => text.lines().next().unwrap_or("(thought)").to_string(),
         UpdateRow::Plan { entries } => entries
             .first()
             .map(|(label, _)| label.clone())
@@ -45,7 +46,12 @@ fn ui_render_head(row: &UpdateRow) -> String {
 pub enum UpdateRow {
     Message { text: String },
     /// Tool-call card: collapsed `Edit path +12 -3`, not raw log output.
-    ToolCall { card: String, status: Option<String> },
+    /// `detail` is the full output revealed on click; `expanded` is click
+    /// state (work_bc9b713714, stackable drillable view).
+    ToolCall { card: String, status: Option<String>, detail: Option<String>, expanded: bool },
+    /// Agent thinking: collapsed first line, full text on drill-down.
+    /// `expanded` is the click state, same as ToolCall (work_bc9b713714).
+    Thought { text: String, expanded: bool },
     /// Plan pane rows (kumbaya verses on Andrew's side).
     Plan { entries: Vec<(String, Option<String>)> },
 }
@@ -187,7 +193,14 @@ impl AcpSession {
                     self.rows.push(UpdateRow::ToolCall {
                         card: tool_card(&t),
                         status: t.status,
+                        detail: t.output,
+                        expanded: false,
                     });
+                }
+            }
+            "agent_thought_chunk" => {
+                if let Some(text) = u.text.filter(|t| !t.is_empty()) {
+                    self.rows.push(UpdateRow::Thought { text, expanded: false });
                 }
             }
             "plan" => {
@@ -292,6 +305,23 @@ impl AcpSession {
     }
 }
 
+/// Click-to-drill on the activity stack: the gesture state lives in one
+/// pure function so a lib test can prove expand AND collapse
+/// (work_bc9b713714, second-witness rule for UI items).
+pub fn toggle_expanded(rows: Vec<UpdateRow>, idx: usize) -> Vec<UpdateRow> {
+    let mut rows = rows;
+    if let Some(row) = rows.get_mut(idx) {
+        match row {
+            // Toggle both drillable row kinds (work_bc9b713714).
+            UpdateRow::ToolCall { expanded, .. } | UpdateRow::Thought { expanded, .. } => {
+                *expanded = !*expanded;
+            }
+            _ => {}
+        }
+    }
+    rows
+}
+
 /// Card text for a tool call: `Edit path +12 -3`, collapsed output only.
 fn tool_card(t: &ToolCallUpdate) -> String {
     match &t.summary {
@@ -304,6 +334,7 @@ fn tool_card(t: &ToolCallUpdate) -> String {
 mod tests {
     use super::*;
     use serde_json::json;
+    use crate::ui::acp_session::render_row_text; // WHY: drillable-stack second-witness needs the render helper (work_bc9b713714)
     use crate::acp::proto::PermissionOption; // WHY: tests reference the struct unqualified; missing import caused E0422 red test build (work_cb1f4d6409-s1 cadence: cargo GREEN before staging).
 
     fn session_for_state_tests() -> AcpSession {
@@ -349,10 +380,40 @@ mod tests {
             "tool": {"name": "Edit", "status": "completed", "summary": "path +12 -3"}
         })));
         match s.rows.last() {
-            Some(UpdateRow::ToolCall { card, status }) => {
+            Some(UpdateRow::ToolCall { card, status, .. }) => {
                 assert_eq!(card, "Edit path +12 -3");
                 assert_eq!(status.as_deref(), Some("completed"));
             }
+            other => panic!("unexpected {other:?}"),
+        }
+    }
+
+    #[test]
+    fn activity_stack_expands_and_collapses_on_click() {
+        // WHY (second-witness rule, 25 Dec 2026): Lesson 23 — a painted
+        // chevron that does not toggle is not done. This test performs the
+        // gesture by name through toggle_expanded and asserts the state.
+        let base = UpdateRow::ToolCall {
+            card: "Edit src/main.rs +12 -3".into(),
+            status: Some("running".into()),
+            detail: Some("+12/-3 hunks applied to src/main.rs".into()),
+            expanded: false,
+        };
+        let one = toggle_expanded(vec![base.clone()], 0);
+        match &one[0] {
+            UpdateRow::ToolCall { expanded, .. } => assert!(*expanded, "click 1 must expand"),
+            other => panic!("unexpected {other:?}"),
+        }
+        // Expanded render shows the full output, collapsed shows only card.
+        let expanded_text = render_row_text(&one[0]);
+        assert!(expanded_text.contains("+12/-3 hunks applied"), "expanded shows full output: {expanded_text}");
+        assert!(render_row_text(&base).ends_with("Edit src/main.rs +12 -3") || render_row_text(&base).contains("Edit src/main.rs +12 -3") && !render_row_text(&base).contains("hunks"), "collapsed hides detail");
+        // toggle in place: collapsed shows no detail text
+        let collapsed = render_row_text(&base);
+        assert!(!collapsed.contains("hunks"), "collapsed hides detail: {collapsed}");
+        let two = toggle_expanded(one, 0);
+        match &two[0] {
+            UpdateRow::ToolCall { expanded, .. } => assert!(!*expanded, "click 2 must collapse again"),
             other => panic!("unexpected {other:?}"),
         }
     }

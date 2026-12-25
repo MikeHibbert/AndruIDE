@@ -226,7 +226,7 @@ pub async fn send_turn(
     session: &Arc<Mutex<AcpSession>>,
     plan: &Plan,
 ) -> Result<(), String> {
-    let Plan::Prompt { text, originating_chat_id } = plan else {
+    let Plan::Prompt { text, originating_chat_id: _ } = plan else {
         return Err("send_turn takes a Prompt plan".into());
     };
     // Check the session is live first: a turn to a dead session is a lie

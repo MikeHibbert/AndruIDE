@@ -90,6 +90,11 @@ pub struct ToolCallUpdate {
     pub status: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub summary: Option<String>,
+    /// Full output text of the tool call, stored so the pane can drill
+    /// from the collapsed card to the real output (work_bc9b713714,
+    /// stackable drillable tool-call view).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
 }
 
 /// `plan` update payload — entries are kumbaya verses on Andrew's side.
