@@ -24,7 +24,6 @@ use super::overview::page;
 use super::root::Root;
 use super::theme::{ActiveTheme, Theme, mono_font};
 use crate::api;
-use crate::ui::kit;
 use crate::fleet::model::Machine;
 use crate::valley::{
     CostCurrent, DailyCeiling, LiveCapacity, PoolState, QueueCeiling,
