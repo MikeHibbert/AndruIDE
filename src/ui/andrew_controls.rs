@@ -19,8 +19,6 @@ use gpui::{AnyElement, Context, FontWeight, SharedString, div, prelude::*, px};
 
 use super::github::Load;
 use super::input::TextInput;
-// WHY(work_2ed3398330): toggle intentionally called fully-qualified as kit::toggle at the card loop;
-// an unqualified import here was reported unused by clippy (declared-work discipline).
 use super::kit::{Button, ButtonStyle, card, spinner};
 use super::overview::page;
 use super::root::Root;

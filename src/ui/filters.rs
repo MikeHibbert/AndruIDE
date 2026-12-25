@@ -42,6 +42,10 @@ pub fn lane_label(name: &str) -> &'static str {
 /// for lanes with worker slots (it drops `andrew-internal`), while
 /// `GET /projects` lists every lane with its live `paused` flag. The card reads
 /// pause state from that list, never from a local cache.
+// WHY (work_a4fd37a7c5, Father 25 Dec): lane_paused is the test-visible contract for
+// reading the pause flag off a live lane from GET /projects; it stays in non-test builds
+// under this attribute so the cargo check warning does not mask real ones.
+#[allow(dead_code)]
 pub fn lane_paused(lanes: &[LaneListing], lane: &str) -> bool {
     lanes.iter().any(|p| p.name == lane && p.paused)
 }
