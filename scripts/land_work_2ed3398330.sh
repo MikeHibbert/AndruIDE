@@ -26,7 +26,7 @@ verify_work_board_filters() {
   r=${PIPESTATUS[0]}; RCVS+=("cargo_test_ui_kit=$r"); [ $r -ne 0 ] && RC=$r
 
   # 4. PR 77 state check (never merges).
-  gh pr view --repo MikeHibbert/AndruIDE work/work_2ed3398330 \
+  timeout 30 gh pr view --repo MikeHibbert/AndruIDE work/work_2ed3398330 \
     --json number,state,url \
     --jq '"PR=\(.number) STATE=\(.state) URL=\(.url)"'
   r=$?; RCVS+=("pr_state=$r"); [ $r -ne 0 ] && RC=$r
@@ -35,5 +35,5 @@ verify_work_board_filters() {
   return $RC
 }
 
-verify_work_board_filters
+timeout 600 bash -c "$(declare -f verify_work_board_filters); verify_work_board_filters"
 exit $?
