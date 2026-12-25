@@ -603,17 +603,14 @@ impl Root {
             .into_any_element()
     }
 
-    /// The pausable lane names as the valley reports them right now. WHY
-    /// (work_12aa7b3529): the All card loops these and keeps no app-side list;
-    /// an empty mission read means no targets yet.
+    /// Every lane name the valley reports right now. WHY
+    /// (Father, 25 Dec 2026, work_a4fd37a7c5): coverage is no longer a
+    /// hard-coded pair — every lane GET /projects reports is pausable at the
+    /// valley, so the All control loops the live list as-is; an empty mission
+    /// read means no targets yet.
     fn mission_pausable_lanes(&self) -> Vec<String> {
         match &self.mission {
-            Some(Load::Ready(m)) => m
-                .lanes
-                .iter()
-                .map(|p| p.name.clone())
-                .filter(|n| filters::is_pausable_lane(n))
-                .collect(),
+            Some(Load::Ready(m)) => m.lanes.iter().map(|p| p.name.clone()).collect(),
             _ => Vec::new(),
         }
     }
@@ -693,9 +690,8 @@ impl Root {
     /// the same clamps the valley enforces.
     fn controls_step_lane(&mut self, lane: &str, current: i64, up: bool, cx: &mut Context<Self>) {
         let all = lane == filters::ALL_CARD;
-        if !all && !filters::is_pausable_lane(lane) {
-            return; // other lanes have no per-queue write to receive
-        }
+        // WHY (Father, 25 Dec 2026, work_a4fd37a7c5): every lane the valley
+        // reports has a per-queue stack write; the old two-lane guard is gone.
         let next = if all {
             filters::step_pool_size(current, up)
         } else {
@@ -763,6 +759,16 @@ impl Root {
     /// found live (Andrew, Internal); every value comes from the board's live
     /// mission read. The literal "Max concurrent" below is the verify-stage
     /// binary target — keep it verbatim.
+    /// The lane Pause / Max-concurrent controls on the Work Board
+    /// (work_a4fd37a7c5, Father 25 Dec 2026). COMPACT: one single-line row per
+    /// queue (~24px) inside the filter section — no 200px+ three-row cards, no
+    /// whole-board push-down (the mockup verdict was "way larger than I
+    /// asked"). COVERAGE: one row per lane GET /projects reports, no
+    /// hard-coded list; All loops the live lanes. PAUSE ON THE CONTROL: the
+    /// press shows its state in words ("Paused" in warning colour / "Running"
+    /// muted) — a bare lit/unlit track that read lit=stopped is gone. The
+    /// literal "Max concurrent" below is the verify-stage binary target —
+    /// keep it verbatim.
     pub(super) fn valley_lane_cards(
         &mut self,
         theme: &Theme,
@@ -772,131 +778,98 @@ impl Root {
             Some(Load::Ready(m)) => (m.lanes.clone(), m.pool.clone()),
             _ => return div().into_any_element(),
         };
-        let pausable: Vec<&crate::valley::LaneListing> = live_lanes
-            .iter()
-            .filter(|p| filters::is_pausable_lane(&p.name))
-            .collect();
-        if pausable.is_empty() {
-            // Fail-soft: no lane list from the valley, no cards to show.
+        if live_lanes.is_empty() {
+            // Fail-soft: no lane list from the valley, no controls to show.
             return div().into_any_element();
         }
-        let mut lanes: Vec<(String, &'static str, bool, i64)> = vec![(
+        let mut lanes: Vec<(String, &str, bool, i64)> = vec![(
             filters::ALL_CARD.to_string(),
-            filters::lane_label(filters::ALL_CARD),
+            filters::ALL_CARD,
             filters::all_paused(&live_lanes),
             pool.pool_size.max(filters::POOL_MIN),
         )];
-        for listing in pausable {
+        for listing in live_lanes.iter() {
             let state = filters::card_for_lane(listing);
             lanes.push((
                 listing.name.clone(),
-                filters::lane_label(&listing.name),
+                listing.name.clone().leak(),
                 state.paused,
                 state.max_concurrent,
             ));
         }
-        let mut row = div().flex().flex_wrap().gap(px(10.));
+        let mut rows = div().flex().flex_col().gap(px(2.));
+        rows = rows.child(
+            div()
+                .text_size(px(10.5))
+                .text_color(theme.text_placeholder)
+                .child("Queues — pause · max concurrent"),
+        );
         for (key, label, paused, mx) in lanes {
             let key_down = key.clone();
             let key_up = key.clone();
             let key_toggle = key.clone();
-            // ids precomputed: the on_click closures take `key` by value (work_12aa7b3529 lesson)
-            let id_down = SharedString::from(format!("lane-{key}-down"));
-            let id_up = SharedString::from(format!("lane-{key}-up"));
-            let id_toggle = SharedString::from(format!("lane-{key}-toggle"));
-            let card_el = card(theme)
-                .p(px(14.))
-                .flex_col()
-                .gap(px(8.))
-                .min_w(px(200.))
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .justify_between()
-                        .child(
-                            div()
-                                .text_size(px(13.))
-                                .font_weight(FontWeight::MEDIUM)
-                                .child(label),
-                        )
-                        .child(
-                            div()
-                                .text_size(px(10.5))
-                                .text_color(if paused {
-                                    theme.warning
-                                } else {
-                                    theme.text_placeholder
-                                })
-                                .child(if paused { "PAUSED" } else { "running" }),
-                        ),
-                )
-                .child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(px(6.))
-                        .child(Button::new(id_down.clone(), "−").on_click(cx.listener(
-                            move |this, _, _, cx| {
-                                let key = key_down.clone();
-                                this.controls_step_lane(&key, mx, false, cx);
-                            },
-                        )))
-                        .child(
-                            div()
-                                .text_size(px(16.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .font_family(mono_font())
-                                .child(format!("Max concurrent: {mx}")),
-                        )
-                        .child(Button::new(id_up.clone(), "+").on_click(cx.listener(
-                            move |this, _, _, cx| {
-                                let key = key_up.clone();
-                                this.controls_step_lane(&key, mx, true, cx);
-                            },
-                        ))),
-                )
-                .child(
-                    // iOS-style toggle per Father's 21 Dec 2026 mockup: a single
-                    // press sends the new value — no arm-and-confirm here, since
-                    // a pause is reversible (unlike Restart, which keeps the
-                    // armed two-press). Write is still followed by a read-back
-                    // inside controls_pause_lane (controls_reread discipline).
-                    kit::toggle(theme, id_toggle.clone(), paused, cx.listener(
-                        move |this, &next, _, cx| {
-                            let key = key_toggle.clone();
-                            this.controls_pause_lane(&key, next, cx);
-                        },
-                    )),
-                );
-            row = row.child(card_el);
-        }
-        let mut section = div()
-            .flex()
-            .flex_col()
-            .gap(px(8.))
-            .child(
+            let all = key == filters::ALL_CARD;
+            // All pools span 1..=64; each lane's stack writes 1..=8.
+            let bounds = if all {
+                (filters::POOL_MIN, filters::POOL_MAX)
+            } else {
+                (1, 8)
+            };
+            rows = rows.child(
                 div()
-                    .text_size(px(12.))
-                    .text_color(theme.text_placeholder)
-                    .child(format!(
-                        "Filters — {}",
-                        if filters::all_paused(&live_lanes) {
-                            "all paused"
-                        } else {
-                            "live pause state"
-                        }
-                    )),
-            )
-            .child(row);
-        if let Some((note, bad, _)) = self.controls_note.clone() {
+                    .flex()
+                    .items_center()
+                    .gap(px(6.))
+                    .h(px(24.))
+                    .child(
+                        div()
+                            .w(px(120.))
+                            .text_size(px(11.))
+                            .font_weight(FontWeight::MEDIUM)
+                            .text_ellipsis()
+                            .child(label),
+                    )
+                    .child(Button::new(SharedString::from(format!("lq-{key}-down")), "\u{2212}")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let k = key_down.clone();
+                            this.controls_step_lane(&k, mx, false, cx);
+                        })))
+                    .child(
+                        div()
+                            .w(px(128.))
+                            .text_size(px(11.))
+                            .child(SharedString::from(format!(
+                                "Max concurrent: {mx} ({}={})",
+                                if all { "pool" } else { "1" },
+                                bounds.1
+                            ))),
+                    )
+                    .child(Button::new(SharedString::from(format!("lq-{key}-up")), "+")
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let k = key_up.clone();
+                            this.controls_step_lane(&k, mx, true, cx);
+                        })))
+                    .child(Button::new(
+                        SharedString::from(format!("lq-{key}-pause")),
+                        SharedString::from(if paused { "Paused" } else { "Running" }),
+                    )
+                    .style(if paused { ButtonStyle::Primary } else { ButtonStyle::Ghost })
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let k = key_toggle.clone();
+                        this.controls_pause_lane(&k, !paused, cx);
+                    }))),
+            );
+        }
+        let mut section = div().flex().flex_col().gap(px(4.)).child(rows);
+        if let Some((note, true, _)) = self.controls_note.clone() {
+            // WHY the error-only note (acceptance, work_a4fd37a7c5): a failed
+            // write shows as an error next to the controls; success stays in
+            // the read-back state itself, not as extra height.
             section = section.child(
-                card(theme).p(px(10.)).flex_col().child(
-                    div()
-                        .text_size(px(12.))
-                        .text_color(if bad { theme.warning } else { theme.text })
-                        .child(SharedString::from(note)),
-                ),
+                div()
+                    .text_size(px(11.))
+                    .text_color(theme.warning)
+                    .child(SharedString::from(note)),
             );
         }
         section.into_any_element()

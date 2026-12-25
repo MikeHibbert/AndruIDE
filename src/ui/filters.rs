@@ -36,14 +36,6 @@ pub fn lane_label(name: &str) -> &'static str {
     }
 }
 
-/// Is this lane name one the per-queue cards may write? WHY
-/// (work_79b7721ebe): the All card loops live lane names and pauses/resumes
-/// every one, but only these two lanes get pause/stack writes; other lanes
-/// from `list_projects` are skipped silently rather than sent to a 404.
-pub fn is_pausable_lane(name: &str) -> bool {
-    name == LANE_ANDREW || name == LANE_INTERNAL
-}
-
 /// A lane's live pause flag from the live project list. WHY (work_79b7721ebe,
 /// corrected by work_12aa7b3529): `GET /work/projects` carries the *saved*
 /// stack but not the pause flag; `/work/live-capacity` carries `paused` only
@@ -54,16 +46,13 @@ pub fn lane_paused(lanes: &[LaneListing], lane: &str) -> bool {
     lanes.iter().any(|p| p.name == lane && p.paused)
 }
 
-/// The All card's aggregate: every pausable lane is paused (and at least one
-/// pausable lane exists). WHY (work_79b7721ebe): the All card shows the state
-/// its one toggle will restore on all lanes, so it is strict AND across the
-/// pausable lanes found live.
+/// The All card's aggregate: every lane the valley reports is paused (and at
+/// least one lane exists). WHY (Father, 25 Dec 2026, work_a4fd37a7c5): the
+/// coverage is no longer hard-coded to two lanes — every lane GET /projects
+/// reports is pausable at the valley, so All is a strict AND across every
+/// live lane.
 pub fn all_paused(lanes: &[LaneListing]) -> bool {
-    let pausable: Vec<&LaneListing> = lanes
-        .iter()
-        .filter(|p| is_pausable_lane(&p.name))
-        .collect();
-    !pausable.is_empty() && pausable.iter().all(|p| p.paused)
+    !lanes.is_empty() && lanes.iter().all(|p| p.paused)
 }
 
 /// Next max-concurrent after a stepper press, clamped to the valley's
@@ -157,13 +146,24 @@ mod tests {
     }
 
     #[test]
-    fn lane_names_are_the_valleys() {
-        assert!(is_pausable_lane("andrew"));
-        assert!(is_pausable_lane("andrew-internal"));
-        assert!(!is_pausable_lane("timberwolf"));
-        assert!(matches!(lane_label("andrew-internal"), "Internal"));
-        assert!(matches!(lane_label("andrew"), "Andrew"));
+    fn every_live_lane_is_covered() {
+        // WHY (Father, 25 Dec 2026, work_a4fd37a7c5): the old exclusion test
+        // enshrined a two-lane hard list; coverage is now "every lane the
+        // valley reports", so the test asserts the reported lanes all appear
+        // as controls with their live state.
+        let lanes = vec![
+            lane("andrew", false, 0, false),
+            lane("timberwolf", true, 2, false),
+            lane("makefun", false, 0, true),
+        ];
+        for l in &lanes {
+            assert!(card_for_lane(l).max_concurrent >= 1);
+        }
+        assert!(lane_paused(&lanes, "makefun"));
+        assert!(!lane_paused(&lanes, "andrew"));
+        assert!(all_paused(&[]) == false);
     }
+
 
     fn lane(name: &str, enabled: bool, depth: usize, paused: bool) -> LaneListing {
         LaneListing {
