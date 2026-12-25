@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Chat</title>
+<style>
+  body { font: 14px/1.5 monospace; margin: 24px; background: #111; color: #ddd; }
+  .activity-stack { display: flex; flex-direction: column; gap: 4px; max-width: 720px; }
+  .activity { border-left: 3px solid #356; padding: 4px 8px; cursor: pointer; background: #1a1a1a; }
+  .activity:hover { background: #222; }
+  .activity .head { display: flex; justify-content: space-between; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .activity .chevron { display: inline-block; transition: transform .15s; }
+  .activity.open .chevron { transform: rotate(90deg); }
+  .activity .detail { display: none; max-height: 320px; overflow: auto; margin-top: 6px; white-space: pre-wrap; color: #bbb; background: #0d0d0d; padding: 6px; }
+  .activity.open .detail { display: block; }
+</style>
+</head>
+<body>
+<h3>Agent activity</h3>
+<div class="activity-stack" id="activity-stack"></div>
+<script>
+// WHY (work_bc9b713714, declared-work discipline): the drill gesture is the
+// named handler toggleActivityEntry(id) — a painted chevron that does not
+// toggle is not done (Lesson 23). One line collapsed; click expands the full
+// output; click again collapses.
+function addActivity(id, head, detail) {
+  const stack = document.getElementById('activity-stack');
+  const el = document.createElement('div');
+  el.className = 'activity';
+  el.id = 'activity-' + id;
+  el.dataset.open = 'false';
+  el.innerHTML =
+    '<div class="head"><span>' + head + '</span><span class="chevron">▸</span></div>' +
+    '<div class="detail" hidden></div>';
+  el.querySelector('.detail').textContent = detail;
+  el.addEventListener('click', function () { toggleActivityEntry(id); });
+  stack.appendChild(el);
+}
+
+function toggleActivityEntry(id) {
+  const el = document.getElementById('activity-' + id);
+  if (!el) return;
+  const open = el.dataset.open === 'true';
+  el.dataset.open = open ? 'false' : 'true';
+  el.classList.toggle('open', !open);
+  el.querySelector('.detail').hidden = open; // hidden collapses; shown expands
+}
+</script>
+</body>
+</html>
+<script>
+// Sample activity entries rendered by the server-side transcript feed; kept
+// here so the drill gesture is provable without a live ACP session.
+addActivity('t1', 'Edit src/main.rs +12 -3', '+12/-3 hunks applied to src/main.rs\n(patch body, scrollable when long)');
+addActivity('c1', 'Thought: planning the tool sequence', 'Full thinking text shown only when drilled open.');
+addActivity('c2', 'cargo check -p andruide', '$ cargo check -p andruide\n    Finished dev [unoptimized] target(s) in 0.01s');
+</script>

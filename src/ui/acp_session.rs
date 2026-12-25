@@ -90,10 +90,20 @@ pub fn view(
 pub fn render_row_text(row: &UpdateRow) -> String {
     match row {
         UpdateRow::Message { text } => text.clone(),
-        UpdateRow::ToolCall { card, status } => match status {
-            Some(s) => format!("[{}] {}", s, card),
-            None => card.clone(),
-        },
+        UpdateRow::ToolCall { card, status, detail, expanded } => {
+            // Collapsed: one-line card. Expanded: full output text,
+            // scrollable in the gpui frame (work_bc9b713714).
+            let base = match status {
+                Some(s) => format!("[{}] {}", s, card),
+                None => card.clone(),
+            };
+            match (expanded, detail) {
+                (true, Some(d)) => format!("{base}
+{d}"),
+                _ => base,
+            }
+        }
+        UpdateRow::Thought { text } => text.clone(),
         UpdateRow::Plan { entries } => entries
             .iter()
             .map(|(label, step)| match step {
@@ -151,7 +161,7 @@ mod tests {
     fn rows_render_in_agent_order_and_tool_calls_collapse() {
         let rows = vec![
             UpdateRow::Message { text: "Building".into() },
-            UpdateRow::ToolCall { card: "Edit src/main.rs +12 -3".into(), status: Some("running".into()) },
+            UpdateRow::ToolCall { card: "Edit src/main.rs +12 -3".into(), status: Some("running".into()), detail: Some("patched 3 hunks".into()), expanded: false },
             UpdateRow::Plan { entries: vec![("write proto".to_string(), None)] },
         ];
         let pane = view(&rows, StatusMark::Running, None, &PendingGate::None);
