@@ -46,11 +46,11 @@ pub fn scrollbar_geometry(
         return (px(0.0), px(MIN_THUMB_PX));
     }
     let content = vp + max;
-    let thumb_h = (vp * (vp / content)).max(px(MIN_THUMB_PX));
+    let thumb_h = vp * (vp / content);
     let travel: f32 = (vp - f32::from(thumb_h)).clamp(0.0, vp);
     let frac = (off / max).clamp(-1.0, 0.0); // offsets are negative
     let thumb_top = px(-frac * travel);
-    (thumb_top, thumb_h)
+    (thumb_top, px(thumb_h.max(MIN_THUMB_PX)))
 }
 
 /// Pure drag mapping: given the mouse's start Y, the offset captured at
@@ -90,7 +90,7 @@ pub fn track_page(
     if max <= 0.0 {
         return current_offset;
     }
-    let down = (clicked_y - track_top).into::<f32>() > f32::from(thumb_center);
+    let down = f32::from(clicked_y - track_top) > f32::from(thumb_center);
     let page = f32::from(viewport);
     let new = f32::from(current_offset) + if down { -page } else { page };
     px(new.clamp(-max, 0.0))
@@ -168,7 +168,7 @@ pub fn start_drag(key: &'static str, handle: &ScrollHandle, mouse_y: Pixels, cx:
 /// `ScrollHandle::set_offset(point(0, new))` - the offset actually changes.
 pub fn move_drag(key: &'static str, handle: &ScrollHandle, mouse_y: Pixels, cx: &mut App) {
     let Some(d) = cx
-        .global::<DragState>()
+        .try_global::<DragState>()
         .and_then(|s| s.panels.iter().find(|(k, _)| *k == key).map(|(_, d)| *d))
     else {
         return;
@@ -193,7 +193,7 @@ pub fn track_click(handle: &ScrollHandle, clicked_y: Pixels) -> Pixels {
     }
     let (thumb_top, thumb_h) = scrollbar_geometry(viewport, max, offset);
     let track_top = handle.bounds().origin.y;
-    let thumb_center = track_top + thumb_top + thumb_h / px(2.);
+    let thumb_center = track_top + thumb_top + thumb_h / 2.0;
     let new = track_page(clicked_y, track_top, thumb_center, viewport, max, offset);
     handle.set_offset(point(px(0.), new));
     new

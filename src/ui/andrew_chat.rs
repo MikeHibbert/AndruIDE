@@ -5,7 +5,9 @@
 //! like open code kind of user interface that you can then manage sessions
 //! with and do communication with him.")
 
-use gpui::{AnyElement, ClickEvent, Context, FontWeight, SharedString, Window, div, prelude::*, px};
+
+use super::scrollbar_control::{drag_offset, scrollbar_geometry};
+use gpui::{AnyElement, ClickEvent, Context, FontWeight, SharedString, Window, div, prelude::*, px, MouseDownEvent, MouseMoveEvent, MouseUpEvent, MouseButton, point};
 
 use super::github::Load;
 use super::input::TextInput;
@@ -704,33 +706,65 @@ impl Root {
                     // box, driven by the same andrew_talk_scroll handle the
                     // box tracks. Known limit: thumb geometry is sampled at
                     // render time, so it can lag a frame during fast scrolls.
+                                        // WHY an interactive scrollbar (work_205f452fbe, Father,
+                    // 25 Dec 2026: the thumbs are "display-only and do not
+                    // reflect how much content is inside"). The painted thumb
+                    // from work_1f22261edd had no input path (Lesson 23). It
+                    // now has a REAL one, all through cx.listener closures:
+                    //   - thumb-region .on_mouse_down -> Root::talk_drag =
+                    //     (start_y, start_offset), talk_dragging = true;
+                    //   - .on_mouse_move -> drag_offset(..) ->
+                    //     ScrollHandle::set_offset (gpui-0.2.2 div.rs L3211):
+                    //     the offset actually changes while dragging;
+                    //   - .on_mouse_up -> ends the drag;
+                    //   - .on_mouse_down outside the thumb -> page jump by one
+                    //     viewport, clamped to max_offset.
+                    // Geometry is proportional via scrollbar_geometry:
+                    // thumb_h = viewport^2/content clamped to 24px, shrinking
+                    // as content grows (600/2400 -> 120px; 600/5400 -> 66px).
                     .child({
                         let talk_scroll = self.andrew_talk_scroll.clone();
                         let viewport = talk_scroll.bounds().size.height;
                         let max = talk_scroll.max_offset().height;
-                        let (thumb_top, thumb_h) = {
-                            if viewport <= px(0.) {
-                                (px(0.), px(0.))
-                            } else {
-                                let content = viewport + max;
-                                if content <= viewport {
-                                    (px(0.), viewport)
-                                } else {
-                                    let h = (viewport * (viewport / content)).max(px(24.)); // Pixels * f32 only (E0277) - thumb height as fraction of viewport work_1f22261edd
-                                    let travel = viewport - h;
-                                    let top = if max > px(0.) {
-                                        -talk_scroll.offset().y / max * travel
-                                    } else {
-                                        px(0.)
-                                    };
-                                    (top, h)
-                                }
-                            }
-                        };
+                        let (thumb_top, thumb_h) =
+                            scrollbar_geometry(viewport, max, talk_scroll.offset().y);
                         div()
                             .relative()
                             .flex_1()
                             .min_h(px(0.))
+                            // Track: grab-or-page, one listener on the track.
+                            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _w: &mut Window, _cx: &mut Context<Root>| {
+                                let scroll = &this.andrew_talk_scroll;
+                                let vp = scroll.bounds().size.height;
+                                let max = scroll.max_offset().height;
+                                if max <= px(0.) { return; }
+                                let local_y = e.position.y - scroll.bounds().origin.y;
+                                let (thumb_top, thumb_h) = scrollbar_geometry(vp, max, scroll.offset().y);
+                                let on_thumb = local_y >= thumb_top && local_y <= thumb_top + thumb_h;
+                                if on_thumb {
+                                    this.talk_drag = Some((e.position.y, scroll.offset().y));
+                                    this.talk_dragging = true;
+                                } else {
+                                    let down = local_y > thumb_top + thumb_h;
+                                    let page = f32::from(vp);
+                                    let new = px((f32::from(scroll.offset().y) + if down { -page } else { page }).clamp(-f32::from(max), 0.0));
+                                    scroll.set_offset(point(px(0.), new));
+                                }
+                            }))
+                            .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _w: &mut Window, _cx: &mut Context<Root>| {
+                                if !this.talk_dragging { return; }
+                                let Some((start_y, start_offset)) = this.talk_drag else { return; };
+                                let scroll = &this.andrew_talk_scroll;
+                                let vp = scroll.bounds().size.height;
+                                let max = scroll.max_offset().height;
+                                let (_t, th) = scrollbar_geometry(vp, max, scroll.offset().y);
+                                let new = drag_offset(start_y, start_offset, e.position.y, vp, max, th);
+                                scroll.set_offset(point(px(0.), new));
+                            }))
+                            .on_mouse_up(MouseButton::Left, cx.listener(move |this, _e: &MouseUpEvent, _w: &mut Window, _cx: &mut Context<Root>| {
+                                this.talk_dragging = false;
+                                this.talk_drag = None;
+                            }))
                             .child(
                                 div()
                                     .id("mc-talk")
@@ -739,8 +773,10 @@ impl Root {
                                     .track_scroll(&talk_scroll)
                                     .child(transcript),
                             )
+                            // Thumb: the grabbable, proportional control.
                             .child(
                                 div()
+                                    .id("mc-talk-thumb")
                                     .absolute()
                                     .top(thumb_top)
                                     .right(px(3.))
@@ -888,7 +924,43 @@ impl Root {
             // thumb from the content/track ratio, and only shows itself
             // when the rows actually overflow the 480px panel ceiling.
             .child(
-                div().relative().child(
+                div()
+                            .relative()
+                            .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _w: &mut Window, _cx: &mut Context<Root>| {
+                                // Drag apply (work_205f452fbe): maps the cursor
+                                // delta through drag_offset -> set_offset, so
+                                // dragging the sess thumb actually scrolls.
+                                if !this.sess_dragging { return; }
+                                let Some((start_y, start_offset)) = this.sess_drag else { return; };
+                                let scroll = &this.andrew_sess_scroll;
+                                let vp = scroll.bounds().size.height;
+                                let max = scroll.max_offset().height;
+                                let (_t, th) = scrollbar_geometry(vp, max, scroll.offset().y);
+                                let new = drag_offset(start_y, start_offset, e.position.y, vp, max, th);
+                                scroll.set_offset(point(px(0.), new));
+                            }))
+                            .on_mouse_up(MouseButton::Left, cx.listener(move |this, _e: &MouseUpEvent, _w: &mut Window, _cx: &mut Context<Root>| {
+                                this.sess_dragging = false;
+                                this.sess_drag = None;
+                            }))
+                            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _w: &mut Window, _cx: &mut Context<Root>| {
+                                // Track page jump (work_205f452fbe): click outside
+                                // the thumb pages by one viewport, clamped.
+                                let scroll = &this.andrew_sess_scroll;
+                                let vp = scroll.bounds().size.height;
+                                let max = scroll.max_offset().height;
+                                if max <= px(0.) { return; }
+                                let local_y = e.position.y - scroll.bounds().origin.y;
+                                let (thumb_top, thumb_h) = scrollbar_geometry(vp, max, scroll.offset().y);
+                                let on_thumb = local_y >= thumb_top && local_y <= thumb_top + thumb_h;
+                                if !on_thumb {
+                                    let down = local_y > thumb_top + thumb_h;
+                                    let page = f32::from(vp);
+                                    let new = px((f32::from(scroll.offset().y) + if down { -page } else { page }).clamp(-f32::from(max), 0.0));
+                                    scroll.set_offset(point(px(0.), new));
+                                }
+                            }))
+                            .child(
                     div().id("mc-sess-rows-box").child(
                         {
                             let handle = &self.andrew_sess_scroll;
@@ -899,10 +971,15 @@ impl Root {
                             let max_off = handle.max_offset().height;
                             let clamped_h = px(480.);
                             let track = clamped_h;
-                            let total_content = clamped_h + max_off; // clamped height + hidden remainder
+                            // work_205f452fbe: geometry now comes from the shared
+                            // proportional scrollbar_geometry (viewport^2/content
+                            // clamped to 24px), superseding the hand-rolled ratio
+                            // so both panels measure the thumb the same way.
+                            let (thumb_top, thumb_h_raw) = scrollbar_geometry(track, max_off, offset);
                             let overflow = max_off > px(0.);
-                            let thumb_h = if overflow { px((f32::from(track) / f32::from(total_content) * f32::from(track)).max(24.).min(f32::from(track))) } else { px(0.) };
+                            let thumb_h = if overflow { thumb_h_raw } else { px(0.) };
                             let frac = if overflow { (f32::from(offset) / f32::from(max_off)).clamp(0., 1.) } else { 0. };
+                            let _ = thumb_top;
                             div()
                                 .absolute()
                                 .right_0()
@@ -913,7 +990,13 @@ impl Root {
                                     bar.child(
                                         div()
                                             .absolute()
-                                            .top((track - thumb_h) * frac)
+                                                                                .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _w: &mut Window, _cx: &mut Context<Root>| {
+                                        // Thumb grab (work_205f452fbe): capture drag
+                                        // start; the wrapper's on_mouse_move applies it.
+                                        this.sess_drag = Some((e.position.y, this.andrew_sess_scroll.offset().y));
+                                        this.sess_dragging = true;
+                                    }))
+                                    .top((track - thumb_h) * frac)
                                             .h(thumb_h)
                                             .w(px(6.))
                                             .rounded(px(3.))
