@@ -738,7 +738,7 @@ impl Root {
                             .flex_1()
                             .min_h(px(0.))
                             // Track: grab-or-page, one listener on the track.
-                            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _w: &mut Window, _cx: &mut Context<Root>| {
+                            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _w: &mut Window, cx: &mut Context<Root>| {
                                 let scroll = &this.andrew_talk_scroll;
                                 let vp = scroll.bounds().size.height;
                                 let max = scroll.max_offset().height;
@@ -758,7 +758,7 @@ impl Root {
                                     cx.notify();
                                 }
                             }))
-                            .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _w: &mut Window, _cx: &mut Context<Root>| {
+                            .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _w: &mut Window, cx: &mut Context<Root>| {
                                 if !this.talk_dragging { return; }
                                 let Some((start_y, start_offset)) = this.talk_drag else { return; };
                                 let scroll = &this.andrew_talk_scroll;
@@ -770,7 +770,7 @@ impl Root {
                                     // WHY notify (DECLARED-WORK, work_fb464e49b9): the drag mutates the handle but nothing told gpui to repaint, so the thumb sat still until another event; cx.notify() marks the view dirty so the new offset renders immediately (cause 2 of work_1fedc37a1c-s2).
                                     cx.notify();
                             }))
-                            .on_mouse_up(MouseButton::Left, cx.listener(move |this, _e: &MouseUpEvent, _w: &mut Window, _cx: &mut Context<Root>| {
+                            .on_mouse_up(MouseButton::Left, cx.listener(move |this, _e: &MouseUpEvent, _w: &mut Window, cx: &mut Context<Root>| {
                                 this.talk_dragging = false;
                                 this.talk_drag = None;
                             }))
@@ -935,7 +935,7 @@ impl Root {
             .child(
                 div()
                             .relative()
-                            .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _w: &mut Window, _cx: &mut Context<Root>| {
+                            .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _w: &mut Window, cx: &mut Context<Root>| {
                                 // Drag apply (work_205f452fbe): maps the cursor
                                 // delta through drag_offset -> set_offset, so
                                 // dragging the sess thumb actually scrolls.
@@ -950,11 +950,11 @@ impl Root {
                                     // WHY notify (DECLARED-WORK, work_fb464e49b9): the drag mutates the handle but nothing told gpui to repaint, so the thumb sat still until another event; cx.notify() marks the view dirty so the new offset renders immediately (cause 2 of work_1fedc37a1c-s2).
                                     cx.notify();
                             }))
-                            .on_mouse_up(MouseButton::Left, cx.listener(move |this, _e: &MouseUpEvent, _w: &mut Window, _cx: &mut Context<Root>| {
+                            .on_mouse_up(MouseButton::Left, cx.listener(move |this, _e: &MouseUpEvent, _w: &mut Window, cx: &mut Context<Root>| {
                                 this.sess_dragging = false;
                                 this.sess_drag = None;
                             }))
-                            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _w: &mut Window, _cx: &mut Context<Root>| {
+                            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _w: &mut Window, cx: &mut Context<Root>| {
                                 // Track page jump (work_205f452fbe): click outside
                                 // the thumb pages by one viewport, clamped.
                                 let scroll = &this.andrew_sess_scroll;
@@ -1007,7 +1007,7 @@ impl Root {
                                     bar.child(
                                         div()
                                             .absolute()
-                                                                                .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _w: &mut Window, _cx: &mut Context<Root>| {
+                                                                                .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _w: &mut Window, cx: &mut Context<Root>| {
                                         // Thumb grab (work_205f452fbe): capture drag
                                         // start; the wrapper's on_mouse_move applies it.
                                         this.sess_drag = Some((e.position.y, this.andrew_sess_scroll.offset().y));

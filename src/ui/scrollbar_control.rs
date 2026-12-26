@@ -266,7 +266,7 @@ mod tests {
             f32::from(track_page(px(590.), px(0.), px(60.), px(600.), px(2400.), px(-2400.))),
             -2400.0
         );
-    
+    }
 
     // work_1fedc37a1c-s2 cause 3 second witness: the session thumb must use
     // scrollbar_geometry's thumb_top, which already resolves the NEGATIVE
