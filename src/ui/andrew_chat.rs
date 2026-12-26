@@ -1028,12 +1028,6 @@ impl Root {
                                     bar.child(
                                         div()
                                             .absolute()
-                                                                                .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _w: &mut Window, _cx: &mut Context<Root>| {
-                                        // Thumb grab (work_205f452fbe): capture drag
-                                        // start; the wrapper's on_mouse_move applies it.
-                                        this.sess_drag = Some((e.position.y, this.andrew_sess_scroll.offset().y));
-                                        this.sess_dragging = true;
-                                    }))
                                     .top(thumb_top)
                                             .h(thumb_h)
                                             .w(px(6.))
@@ -1043,6 +1037,17 @@ impl Root {
                                             // needle to hit with the cursor; an
                                             // invisible wider child widens the
                                             // grab area without changing the look.
+                                            // work_1fedc37a1c: a 6px thumb is a
+                                            // needle to hit; the 14px invisible
+                                            // child widens the grab area. Thumb
+                                            // grab handler (work_205f452fbe) moves
+                                            // onto the thumb element itself.
+                                            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _w: &mut Window, _cx: &mut Context<Root>| {
+                                                // Thumb grab (work_205f452fbe): capture drag
+                                                // start; the wrapper's on_mouse_move applies it.
+                                                this.sess_drag = Some((e.position.y, this.andrew_sess_scroll.offset().y));
+                                                this.sess_dragging = true;
+                                            }))
                                             .child(
                                                 div()
                                                     .absolute()
@@ -1066,11 +1071,11 @@ impl Root {
                             .gap(px(6.))
                             .max_h(px(480.))
                             .overflow_y_scroll()
-                    // WHY (work work_e3900ee645, 25 Dec 2026): track the
-                    // handle so the scrollbar overlay can read its offset
-                    // and show that the panel overflows.
-                    .track_scroll(&self.andrew_sess_scroll)
-                                            .children(rows),
+                            // WHY (work work_e3900ee645, 25 Dec 2026): track the
+                            // handle so the scrollbar overlay can read its offset
+                            // and show that the panel overflows.
+                            .track_scroll(&self.andrew_sess_scroll)
+                            .children(rows),
                     ),
                 ),
             ),
