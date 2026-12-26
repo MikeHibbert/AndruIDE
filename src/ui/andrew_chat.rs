@@ -684,7 +684,12 @@ impl Root {
         // the composer stays put at the bottom, where you can reach it.
         let body = div()
             .flex()
-            .items_start()
+            // No .items_start(): align-items: stretch (the flex default) lets
+            // the bounded .flex_1().min_h(px(0.)) heights propagate into both
+            // columns. .items_start collapsed them to content height, so
+            // talk_scroll.max_offset() was always 0 and the transcript could
+            // not scroll (Lesson 23, work_1f22261edd; DECLARED-WORK, Father 19
+            // Sep 2026, work_fb464e49b9).
             .gap(px(12.))
             .px(px(6.))
             .flex_1()
@@ -749,6 +754,8 @@ impl Root {
                                     let page = f32::from(vp);
                                     let new = px((f32::from(scroll.offset().y) + if down { -page } else { page }).clamp(-f32::from(max), 0.0));
                                     scroll.set_offset(point(px(0.), new));
+                                    // WHY notify (DECLARED-WORK, work_fb464e49b9): the drag mutates the handle but nothing told gpui to repaint, so the thumb sat still until another event; cx.notify() marks the view dirty so the new offset renders immediately (cause 2 of work_1fedc37a1c-s2).
+                                    cx.notify();
                                 }
                             }))
                             .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _w: &mut Window, _cx: &mut Context<Root>| {
@@ -760,6 +767,8 @@ impl Root {
                                 let (_t, th) = scrollbar_geometry(vp, max, scroll.offset().y);
                                 let new = drag_offset(start_y, start_offset, e.position.y, vp, max, th);
                                 scroll.set_offset(point(px(0.), new));
+                                    // WHY notify (DECLARED-WORK, work_fb464e49b9): the drag mutates the handle but nothing told gpui to repaint, so the thumb sat still until another event; cx.notify() marks the view dirty so the new offset renders immediately (cause 2 of work_1fedc37a1c-s2).
+                                    cx.notify();
                             }))
                             .on_mouse_up(MouseButton::Left, cx.listener(move |this, _e: &MouseUpEvent, _w: &mut Window, _cx: &mut Context<Root>| {
                                 this.talk_dragging = false;
@@ -938,6 +947,8 @@ impl Root {
                                 let (_t, th) = scrollbar_geometry(vp, max, scroll.offset().y);
                                 let new = drag_offset(start_y, start_offset, e.position.y, vp, max, th);
                                 scroll.set_offset(point(px(0.), new));
+                                    // WHY notify (DECLARED-WORK, work_fb464e49b9): the drag mutates the handle but nothing told gpui to repaint, so the thumb sat still until another event; cx.notify() marks the view dirty so the new offset renders immediately (cause 2 of work_1fedc37a1c-s2).
+                                    cx.notify();
                             }))
                             .on_mouse_up(MouseButton::Left, cx.listener(move |this, _e: &MouseUpEvent, _w: &mut Window, _cx: &mut Context<Root>| {
                                 this.sess_dragging = false;
@@ -958,6 +969,8 @@ impl Root {
                                     let page = f32::from(vp);
                                     let new = px((f32::from(scroll.offset().y) + if down { -page } else { page }).clamp(-f32::from(max), 0.0));
                                     scroll.set_offset(point(px(0.), new));
+                                    // WHY notify (DECLARED-WORK, work_fb464e49b9): the drag mutates the handle but nothing told gpui to repaint, so the thumb sat still until another event; cx.notify() marks the view dirty so the new offset renders immediately (cause 2 of work_1fedc37a1c-s2).
+                                    cx.notify();
                                 }
                             }))
                             .child(
@@ -978,8 +991,12 @@ impl Root {
                             let (thumb_top, thumb_h_raw) = scrollbar_geometry(track, max_off, offset);
                             let overflow = max_off > px(0.);
                             let thumb_h = if overflow { thumb_h_raw } else { px(0.) };
-                            let frac = if overflow { (f32::from(offset) / f32::from(max_off)).clamp(0., 1.) } else { 0. };
-                            let _ = thumb_top;
+                            // WHY scrollbar_geometry's thumb_top (work_1fedc37a1c-s2
+                            // cause 3): offsets are NEGATIVE going down; the old
+                            // hand-rolled frac clamped the raw negative offset to
+                            // 0..1 and mirrored the thumb. The shared helper
+                            // already handles the sign (frac.clamp(-1.,0.),
+                            // thumb_top = -frac * travel).
                             div()
                                 .absolute()
                                 .right_0()
@@ -996,7 +1013,7 @@ impl Root {
                                         this.sess_drag = Some((e.position.y, this.andrew_sess_scroll.offset().y));
                                         this.sess_dragging = true;
                                     }))
-                                    .top((track - thumb_h) * frac)
+                                    .top(thumb_top)
                                             .h(thumb_h)
                                             .w(px(6.))
                                             .rounded(px(3.))
