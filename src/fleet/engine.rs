@@ -616,7 +616,8 @@ impl Engine {
                 let id = st.next_notice;
                 st.next_notice += 1;
                 st.attention.insert(session_id.clone(), kind.clone());
-                st.notices.push_front(SessionNotice { id, session_id, machine_id: machine_id.to_string(), kind, title, message, at: Utc::now() });
+                // WHY (work_e3f6fa8f7c §1): every notice stamps the originating chat id so it can be routed back into that room.
+                st.notices.push_front(SessionNotice { id, session_id: session_id.clone(), chat_id: sessions::chat_of(&session_id), machine_id: machine_id.to_string(), kind, title, message, at: Utc::now() });
             }
             st.notices.truncate(MAX_NOTICES);
         }
