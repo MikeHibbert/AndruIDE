@@ -479,6 +479,7 @@ mod tests {
         assert!(!valid_room("AQEBAQEBAQEBAQEBAQEB/Q"));
         assert!(valid_id("AQEBAQEBAQEBAQEB"));
         assert!(!valid_id("../../etc/passwd"));
+    }
 
     // Second-witness interaction check (work_91623bb1f8): the chat page's ya
     // tap performs {"answer":"ya"} and the question resolves from open to
@@ -523,7 +524,6 @@ mod tests {
         for bad in ["", "yes", "no", "maybe"] {
             assert!(!ok.contains(&bad.to_ascii_lowercase().as_str()));
         }
-    }
     }
 
     #[test]
