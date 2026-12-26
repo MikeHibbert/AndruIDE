@@ -116,6 +116,7 @@ async fn main() {
         .route("/share/chat.html", get(|| asset("chat.html")))
         .route("/share/work.html", get(|| asset("work.html")))
         .route("/share/activity.js", get(|| asset("activity.js")))
+        .route("/share/work.js", get(|| asset("work.js")))
         .route("/share/join.js", get(|| asset("join.js")))
         .route("/share/join.css", get(|| asset("join.css")))
         .route("/share/vendor/xterm.js", get(|| asset("vendor/xterm.js")))
@@ -152,6 +153,8 @@ fn file(name: &str) -> Option<(&'static [u8], &'static str)> {
         "chat.html" => (include_bytes!("../web/chat.html"), "text/html; charset=utf-8"),
         "work.html" => (include_bytes!("../web/work.html"), "text/html; charset=utf-8"),
         "activity.js" => (include_bytes!("../web/activity.js"), "text/javascript; charset=utf-8"),
+        // WHY (work_088ca0cd4f): work.html references /share/work.js; without this arm file() returned None and the route 404ed.
+        "work.js" => (include_bytes!("../web/work.js"), "text/javascript; charset=utf-8"),
         "join.js" => (include_bytes!("../web/join.js"), "text/javascript; charset=utf-8"),
         "join.css" => (include_bytes!("../web/join.css"), "text/css; charset=utf-8"),
         "vendor/xterm.js" => (include_bytes!("../web/vendor/xterm.js"), "text/javascript; charset=utf-8"),
