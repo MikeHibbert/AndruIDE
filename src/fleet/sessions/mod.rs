@@ -1210,7 +1210,7 @@ mod tests {
         assert_eq!(kinds, vec![("beelink/shell-cd34", "exited"), ("beelink/claude-ab12", "waiting")]);
         assert_eq!(notices[0].2, "Shell exited with code 2");
         assert_eq!(notices[1].2, "Claude Code is done");
-        assert_eq!(notices[1].3, "Claude Code · app · Beelink");
+        assert_eq!(notices[1].3, "Claude Code · app · Beelink — it's ready");
         // Once: still done is no news.
         assert!(new_notices(&after, &after, 1050, "Beelink").is_empty());
     }
