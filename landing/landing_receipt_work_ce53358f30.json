@@ -1,30 +1,10 @@
 {
-  "item_id": "work_ce53358f30",
+  "item": "work_ce53358f30",
   "title": "Work page: pin items waiting on you to the top",
-  "project": "andruide",
-  "generated_at": "2026-12-26T13:05:00+00:00",
-  "pull_request": {
-    "number": 2007,
-    "base": "main",
-    "head": "work/work_ce53358f30",
-    "pushed_sha": "cd436797"
-  },
-  "commits": {
-    "feature": "b01b6120 feat(work-page): pin items waiting on you (awaiting) to the top of the board (work_ce53358f30)",
-    "witness": "cd436797 test(work_ce53358f30): add landing witness for awaiting-pin comparator order"
-  },
-  "implementation": {
-    "file": "ui/work_app.js",
-    "pill": "line ~817: amber 'waiting on you' marker rendered for status==='awaiting' rows",
-    "pin_comparator": "line ~876: var pin = (b.status === 'awaiting' ? 1 : 0) - (a.status === 'awaiting' ? 1 : 0); leads the WorkList() sort ahead of status rank/run_now/priority/created_at"
-  },
-  "witness": {
-    "file": "landing/witness_work_ce53358f30.js",
-    "result": "PASS - comparator extracted verbatim from ui/work_app.js WorkList(); 4-item fixture with one awaiting row sorts awaiting first (WITNESS OK, order a,b,c,d)",
-    "kind": "second-witness comparator check (Lesson 23): UI gesture-state proof, not cargo check"
-  },
-  "verified_commands": [
-    "node --check ui/work_app.js && node landing/witness_work_ce53358f30.js",
-    "python3 -m pytest tests/test_board_claim_order_parity.py -q"
-  ]
+  "pr": 2007,
+  "branch": "work/work_ce53358f30",
+  "feature": "ui/work_app.js WorkList() pin comparator + waiting-on-you pill (work_app.js:817/876)",
+  "witness": "landing/witness_work_ce53358f30.js - comparator witness: awaiting row sorted first",
+  "verify": ["node --check ui/work_app.js", "node landing/witness_work_ce53358f30.js", "python -m pytest tests/test_board_claim_order_parity.py -q"],
+  "pinned_at": "2026-12-26T13:00:40Z"
 }
