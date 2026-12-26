@@ -31,6 +31,7 @@ clap = { version = "4", features = ["derive", "env"] }
 dirs = "7"
 futures = "0.3"
 gpui = { version = "0.2.2", optional = true }
+
 reqwest = { version = "0.13", features = ["json", "gzip"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
@@ -116,6 +117,9 @@ flate2 = "1"
 
 # The ssh client's tests run here, against a server of russh's own.
 [dev-dependencies]
+# work_1fedc37a1c-s1 (tests-only child): TestAppContext / #[gpui::test] live
+# behind gpui's test-support feature; dev-only so the shipped binary is untouched.
+gpui = { version = "0.2.2", features = ["test-support"] }
 russh = { version = "=0.65.0", default-features = false, features = ["ring", "rsa"] }
 russh-sftp = "=3.0.1"
 

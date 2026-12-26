@@ -5,6 +5,8 @@ pub(crate) mod acp_session;
 mod activity;
 mod agent_list;
 mod andrew_chat;
+#[cfg(test)]
+mod andrew_chat_tests;
 pub(crate) mod scrollbar_control;
 mod andrew_controls;
 mod assets;
