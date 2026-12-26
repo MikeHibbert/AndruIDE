@@ -358,6 +358,10 @@ pub struct SessionNotice {
     pub title: String,
     pub message: String,
     pub at: DateTime<Utc>,
+    /// The originating chat conversation this session was started from, when
+    /// the session id encodes it (`chat:<…>`); its notice can be routed back
+    /// into that room (work_e3f6fa8f7c §1).
+    pub chat_id: Option<String>,
 }
 
 /// What `start_session` needs.
@@ -841,9 +845,54 @@ pub(crate) fn new_notices(before: &MachineSessions, after: &MachineSessions, sin
             "done" => format!("{who} is done"),
             _ => continue,
         };
-        out.push((s.id.clone(), "waiting".into(), title, format!("{} · {machine}", s.title)));
+        // WHY (work_e3f6fa8f7c §3): the room-bound wording distinguishes
+        // waiting-for-human ("needs ya or na") from finished ("it's ready") so
+        // Father can answer directly from the notification.
+        let note = room_wording(&s.state);
+        out.push((s.id.clone(), "waiting".into(), title, format!("{} · {machine} — {note}", s.title)));
     }
     out
+}
+
+/// The originating chat id of a session, when the session id encodes it:
+/// chat sessions are keyed `chat:<name>` (see src/valley.rs). Everything else
+/// has no room to be routed back into (work_e3f6fa8f7c §1).
+pub(crate) fn chat_of(session_id: &str) -> Option<String> {
+    session_id.starts_with("chat:").then(|| session_id.to_string())
+}
+
+/// The plain words a notice carries into the room: a finished session is
+/// ready; one that needs a person asks ya-or-na directly (work_e3f6fa8f7c §3).
+pub(crate) fn room_wording(state: &str) -> &'static str {
+    match state {
+        "needs_you" => "needs ya or na",
+        _ => "it's ready",
+    }
+}
+
+#[cfg(test)]
+mod chat_routing_tests {
+    use super::*;
+
+    // WHY work_1f22261edd (Lesson 23): pure functions stand witness here
+    // where no window can be opened.
+    #[test]
+    fn chat_sessions_carry_their_room() {
+        assert_eq!(chat_of("chat:worker_kick").as_deref(), Some("chat:worker_kick"));
+    }
+
+    #[test]
+    fn other_sessions_have_no_room() {
+        assert_eq!(chat_of("tty-1"), None);
+        assert_eq!(chat_of(""), None);
+    }
+
+    #[test]
+    fn wording_separates_needs_you_from_done() {
+        assert_eq!(room_wording("needs_you"), "needs ya or na");
+        assert_eq!(room_wording("done"), "it's ready");
+        assert_eq!(room_wording("running"), "it's ready");
+    }
 }
 
 /// What a direct session's terminal runs: the agent in the user's login shell,
