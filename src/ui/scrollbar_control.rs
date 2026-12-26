@@ -267,4 +267,35 @@ mod tests {
             -2400.0
         );
     }
+
+    // work_1fedc37a1c-s2 cause 3 second witness: the session thumb must use
+    // scrollbar_geometry's thumb_top, which already resolves the NEGATIVE
+    // offset sign. The old hand-rolled frac=(offset/max).clamp(0,1) put the
+    // thumb above the track and mirrored it.
+    #[test]
+    fn session_thumb_uses_scrollbar_geometry_sign() {
+        let (thumb_top, thumb_h) = scrollbar_geometry(px(480.), px(2400.), px(-1200.));
+        // half-way down: thumb top is POSITIVE and on the track
+        assert!(f32::from(thumb_top) > 0.0, "thumb_top must be positive going down, got {}", thumb_top);
+        assert!(f32::from(thumb_top) + f32::from(thumb_h) <= 480.0, "thumb must stay inside the track");
+        let (top2, h2) = scrollbar_geometry(px(480.), px(2400.), px(-1200.));
+        assert_eq!(thumb_top, top2);
+        assert_eq!(thumb_h, h2);
+        // bottom of content: thumb pinned to the bottom of the track
+        let (bottom_top, _) = scrollbar_geometry(px(480.), px(2400.), px(-2400.));
+        assert_eq!(f32::from(bottom_top) + f32::from(thumb_h), 480.0);
+        // top of content: pinned to the top
+        let (top_at_0, _) = scrollbar_geometry(px(480.), px(2400.), px(0.));
+        assert_eq!(f32::from(top_at_0), 0.0);
+    }
+
+    // work_1fedc37a1c-s2 cause 1 second witness: when the flex row collapsed
+    // the columns with .items_start, the scroll box had zero height so
+    // max_offset was 0 and the geometry degenerated (thumb at top, min size).
+    #[test]
+    fn zero_max_offset_geometry_degenerates_to_pinned_thumb() {
+        let (thumb_top, thumb_h) = scrollbar_geometry(px(600.), px(0.), px(0.));
+        assert_eq!(f32::from(thumb_top), 0.0);
+        assert_eq!(f32::from(thumb_h), MIN_THUMB_PX);
+    }
 }
