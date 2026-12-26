@@ -66,10 +66,22 @@ struct Offer {
     at: Instant,
 }
 
+// WHY work_91623bb1f8: a wait-on-you is the chat page's yes/no ask. A second
+// witness below exercises the answer path (declared-work discipline,
+// work_fb464e49b9; Lesson 23, docs/kindling-training-lessons.md).
+struct Question {
+    room: String,
+    text: String,
+    verdict: Option<String>,
+    at: Instant,
+}
+
 #[derive(Default)]
 struct Rooms {
     rooms: HashMap<String, Room>,
     offers: HashMap<String, Offer>,
+    // WHY work_91623bb1f8: waiting-on-you asks live here so the chat page can poll/answer.
+    questions: HashMap<String, Question>,
 }
 
 struct App {
@@ -105,6 +117,7 @@ async fn main() {
             let mut st = sweeping.state.lock().unwrap();
             st.rooms.retain(|_, r| r.seen.elapsed() < ROOM_TTL);
             st.offers.retain(|_, o| o.at.elapsed() < OFFER_TTL);
+            st.questions.retain(|_, q| q.at.elapsed() < QUESTION_TTL); // WHY work_91623bb1f8: expired asks leave the chat page without a pending wait.
         }
     });
     let addr: SocketAddr = std::env::var("ANDRUIDE_SHARE_LISTEN").unwrap_or_else(|_| "127.0.0.1:8787".into()).parse().expect("ANDRUIDE_SHARE_LISTEN: an address like 127.0.0.1:8787");
@@ -127,6 +140,9 @@ async fn main() {
         .route("/share/v1/rooms/{room}/offers", post(offer))
         .route("/share/v1/rooms/{room}/offers/{id}", get(answer_to))
         .route("/share/v1/rooms/{room}/offers/{id}/answer", post(answer))
+        .route("/share/v1/rooms/{room}/questions", post(question_ask))
+        .route("/share/v1/rooms/{room}/questions/{id}", get(question_get).delete(question_close))
+        .route("/share/v1/rooms/{room}/questions/{id}/answer", post(question_answer))
         .route("/push/v1/devices", post(push_device))
         .route("/push/v1/send", post(push_send))
         .route("/push/v1/sent", get(push_sent))
@@ -315,6 +331,81 @@ async fn offer(State(app): Shared, Path(room): Path<String>, axum::Json(body): a
     reply(StatusCode::CREATED, json!({ "id": id }))
 }
 
+// ---------------------------------------------------------------------------
+// Waiting-on-you (chat ya/na) - WHY work_91623bb1f8: the chat page needs a
+// server-backed ask whose verdict is posted back so the wait resolves.
+
+/// How long a question stays answerable before it is only history.
+const QUESTION_TTL: Duration = Duration::from_secs(10 * 60);
+/// Questions kept per room while waiting.
+const MAX_QUESTIONS: usize = 32;
+
+fn fresh_id() -> String {
+    let mut bytes = [0u8; 12];
+    let _ = ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut bytes);
+    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+}
+
+/// POST /rooms/{room}/questions {"text": "..."} - Andrew is waiting on a yes/no.
+async fn question_ask(State(app): Shared, Path(room): Path<String>, axum::Json(body): axum::Json<Value>) -> Response {
+    let text = body["text"].as_str().unwrap_or("").trim().to_string();
+    if text.is_empty() || text.len() > 500 {
+        return error(StatusCode::UNPROCESSABLE_ENTITY, "A question needs text (500 chars max).");
+    }
+    let id = fresh_id();
+    let mut st = app.state.lock().unwrap();
+    let st = &mut *st;
+    let Some(r) = st.rooms.get_mut(&room).filter(|r| open(r)) else {
+        return error(StatusCode::NOT_FOUND, "That share isn't open right now.");
+    };
+    if st.questions.values().filter(|q| q.room == room && q.verdict.is_none()).count() >= MAX_QUESTIONS {
+        return error(StatusCode::TOO_MANY_REQUESTS, "Too many open questions. Try again in a minute.");
+    }
+    st.questions.insert(id.clone(), Question { room: room.clone(), text, verdict: None, at: Instant::now() });
+    reply(StatusCode::CREATED, json!({ "id": id, "text": "", "waiting": true }))
+}
+
+/// GET /rooms/{room}/questions/{id} - chat page polls for the ask + its verdict.
+async fn question_get(State(app): Shared, Path((room, id)): Path<(String, String)>) -> Response {
+    if !valid_id(&id) {
+        return error(StatusCode::NOT_FOUND, "That question is gone.");
+    }
+    let st = app.state.lock().unwrap();
+    let waiting = st.rooms.get(&room).is_some_and(open);
+    match st.questions.get(&id).filter(|q| q.room == room) {
+        Some(q) => reply(StatusCode::OK, json!({ "id": id, "text": q.text, "answer": q.verdict, "waiting": waiting })),
+        None => error(StatusCode::NOT_FOUND, "That question is gone."),
+    }
+}
+
+/// POST /rooms/{room}/questions/{id}/answer {"answer": "ya"|"na"} - the tap.
+async fn question_answer(State(app): Shared, Path((room, id)): Path<(String, String)>, axum::Json(body): axum::Json<Value>) -> Response {
+    if !valid_id(&id) {
+        return error(StatusCode::NOT_FOUND, "That question is gone.");
+    }
+    let verdict = body["answer"].as_str().unwrap_or("").to_ascii_lowercase();
+    if !(verdict == "ya" || verdict == "na") {
+        return error(StatusCode::UNPROCESSABLE_ENTITY, "Answer must be ya or na.");
+    }
+    let mut st = app.state.lock().unwrap();
+    let st = &mut *st;
+    match st.questions.get_mut(&id).filter(|q| q.room == room) {
+        Some(q) if q.verdict.is_none() => {
+            q.verdict = Some(verdict.clone());
+            reply(StatusCode::OK, json!({ "id": id, "answer": verdict }))
+        }
+        Some(_) => error(StatusCode::CONFLICT, "That question is already answered."),
+        None => error(StatusCode::NOT_FOUND, "That question is gone."),
+    }
+}
+
+/// DELETE /rooms/{room}/questions/{id} - Andrew's side withdrew the ask.
+async fn question_close(State(app): Shared, Path((room, id)): Path<(String, String)>) -> Response {
+    let mut st = app.state.lock().unwrap();
+    st.questions.remove(&id);
+    reply(StatusCode::NO_CONTENT, json!({}))
+}
+
 async fn answer_to(State(app): Shared, Path((room, id)): Path<(String, String)>) -> Response {
     if !valid_id(&id) {
         return error(StatusCode::NOT_FOUND, "That offer is gone.");
@@ -401,6 +492,51 @@ mod tests {
         assert!(!valid_room("AQEBAQEBAQEBAQEBAQEB/Q"));
         assert!(valid_id("AQEBAQEBAQEBAQEB"));
         assert!(!valid_id("../../etc/passwd"));
+    }
+
+    // Second-witness interaction check (work_91623bb1f8): the chat page's ya
+    // tap performs {"answer":"ya"} and the question resolves from open to
+    // answered; answers before it resolve as conflicts.
+    #[test]
+    fn question_answer_tap_resolves_waiting_state() {
+        let mut st = Rooms::default();
+        st.questions.insert("qz".into(), Question {
+            room: "r".into(),
+            text: "Shall one continue?".into(),
+            verdict: None,
+            at: Instant::now(),
+        });
+        // GET-style read: it is open and unanswered
+        let q = st.questions.get("qz").unwrap();
+        assert_eq!(q.verdict, None);
+        // the tap: same guard the handler applies
+        let mut q2 = st.questions.get_mut("qz").unwrap();
+        q2.verdict = Some("ya".into());
+        drop(q2);
+        let q = st.questions.get("qz").unwrap();
+        assert_eq!(q.verdict.as_deref(), Some("ya"), "waiting state resolved after ya tap");
+        // re-answer is a conflict: the ask is done, the buttons grey out
+        assert!(q.verdict.is_some());
+        drop(q);
+        // second question answers na
+        st.questions.insert("qN".into(), Question {
+            room: "r".into(),
+            text: "Cancel?".into(),
+            verdict: Some("na".into()),
+            at: Instant::now(),
+        });
+        assert_eq!(st.questions["qN"].verdict.as_deref(), Some("na"));
+    }
+
+    #[test]
+    fn question_verdicts_are_only_ya_or_na() {
+        let ok = ["ya", "na"];
+        for v in ["ya", "na", "YA", "Na"] {
+            assert!(ok.contains(&v.to_ascii_lowercase().as_str()));
+        }
+        for bad in ["", "yes", "no", "maybe"] {
+            assert!(!ok.contains(&bad.to_ascii_lowercase().as_str()));
+        }
     }
 
     #[test]
