@@ -53,6 +53,10 @@ mod usage;
 mod valley;
 mod valley_item;
 mod valley_scene;
+// work_a8adb11592: background-event notifier restored - polls the valley
+// board and posts run finish/stall/ya-na notices via the existing OS
+// notification channel, mirroring each event once to chat.
+mod valley_watch;
 mod vm_dialog;
 mod workspaces;
 
