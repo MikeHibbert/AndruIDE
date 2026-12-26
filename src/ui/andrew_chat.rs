@@ -682,9 +682,16 @@ impl Root {
         // and the words ran past the window edge with the composer below it,
         // out of reach. Now the conversation scrolls inside its own box and
         // the composer stays put at the bottom, where you can reach it.
+        // work_1fedc37a1c (Cause 1): .items_start() here made the cross size
+        // (height) of the conversation column content-based instead of
+        // stretching, so #mc-talk resolved height:100% against an indefinite
+        // parent and max_offset was always 0 - the wheel clamped to [0,0] and
+        // the thumb sat at the 24px fallback. Dropping it lets the column
+        // stretch to body's definite height (body is flex_1 in the fixed page
+        // column). The session card keeps its own items_start wrapper below,
+        // which is what items_start was originally for.
         let body = div()
             .flex()
-            .items_start()
             .gap(px(12.))
             .px(px(6.))
             .flex_1()
@@ -733,7 +740,7 @@ impl Root {
                             .flex_1()
                             .min_h(px(0.))
                             // Track: grab-or-page, one listener on the track.
-                            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _w: &mut Window, _cx: &mut Context<Root>| {
+                            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _w: &mut Window, cx: &mut Context<Root>| {
                                 let scroll = &this.andrew_talk_scroll;
                                 let vp = scroll.bounds().size.height;
                                 let max = scroll.max_offset().height;
@@ -749,9 +756,14 @@ impl Root {
                                     let page = f32::from(vp);
                                     let new = px((f32::from(scroll.offset().y) + if down { -page } else { page }).clamp(-f32::from(max), 0.0));
                                     scroll.set_offset(point(px(0.), new));
+                                    // work_1fedc37a1c (Cause 2): set_offset does
+                                    // not repaint (gpui div.rs L3211) and gpui
+                                    // only refreshes on cx.has_active_drag();
+                                    // call notify so the page jump is drawn.
+                                    cx.notify();
                                 }
                             }))
-                            .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _w: &mut Window, _cx: &mut Context<Root>| {
+                            .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _w: &mut Window, cx: &mut Context<Root>| {
                                 if !this.talk_dragging { return; }
                                 let Some((start_y, start_offset)) = this.talk_drag else { return; };
                                 let scroll = &this.andrew_talk_scroll;
@@ -760,10 +772,17 @@ impl Root {
                                 let (_t, th) = scrollbar_geometry(vp, max, scroll.offset().y);
                                 let new = drag_offset(start_y, start_offset, e.position.y, vp, max, th);
                                 scroll.set_offset(point(px(0.), new));
+                                // work_1fedc37a1c (Cause 2): notify after the
+                                // drag write or the drag moves nothing on
+                                // screen (same reason as the page jump).
+                                cx.notify();
                             }))
-                            .on_mouse_up(MouseButton::Left, cx.listener(move |this, _e: &MouseUpEvent, _w: &mut Window, _cx: &mut Context<Root>| {
+                            .on_mouse_up(MouseButton::Left, cx.listener(move |this, _e: &MouseUpEvent, _w: &mut Window, cx: &mut Context<Root>| {
                                 this.talk_dragging = false;
                                 this.talk_drag = None;
+                                // work_1fedc37a1c (Cause 2): repaint on drag end
+                                // so the last frame of the drag is drawn.
+                                cx.notify();
                             }))
                             .child(
                                 div()
@@ -910,7 +929,16 @@ impl Root {
         // rows ran on past the card and nothing scrolled. The rows get their
         // own ceiling and scroll, as the agent list does, and the title stays
         // put.
-        card(&theme)
+        // work_1fedc37a1c (Cause 1 companion): body no longer carries
+        // .items_start(), so without a wrapper this card would stretch to
+        // body's full height. gpui 0.2.2 has no per-child align-self builder
+        // (styled.rs), so the non-stretch alignment moves onto a wrapper
+        // owned by the card itself.
+        div()
+            .flex()
+            .items_start()
+            .child(
+                card(&theme)
             .id("mc-sess-list")
             .flex_none()
             .w(px(320.))
@@ -926,7 +954,7 @@ impl Root {
             .child(
                 div()
                             .relative()
-                            .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _w: &mut Window, _cx: &mut Context<Root>| {
+                            .on_mouse_move(cx.listener(move |this, e: &MouseMoveEvent, _w: &mut Window, cx: &mut Context<Root>| {
                                 // Drag apply (work_205f452fbe): maps the cursor
                                 // delta through drag_offset -> set_offset, so
                                 // dragging the sess thumb actually scrolls.
@@ -938,12 +966,15 @@ impl Root {
                                 let (_t, th) = scrollbar_geometry(vp, max, scroll.offset().y);
                                 let new = drag_offset(start_y, start_offset, e.position.y, vp, max, th);
                                 scroll.set_offset(point(px(0.), new));
+                                // work_1fedc37a1c (Cause 2): notify after the
+                                // sess drag write - set_offset draws nothing.
+                                cx.notify();
                             }))
-                            .on_mouse_up(MouseButton::Left, cx.listener(move |this, _e: &MouseUpEvent, _w: &mut Window, _cx: &mut Context<Root>| {
+                            .on_mouse_up(MouseButton::Left, cx.listener(move |this, _e: &MouseUpEvent, _w: &mut Window, cx: &mut Context<Root>| {
                                 this.sess_dragging = false;
                                 this.sess_drag = None;
                             }))
-                            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _w: &mut Window, _cx: &mut Context<Root>| {
+                            .on_mouse_down(MouseButton::Left, cx.listener(move |this, e: &MouseDownEvent, _w: &mut Window, cx: &mut Context<Root>| {
                                 // Track page jump (work_205f452fbe): click outside
                                 // the thumb pages by one viewport, clamped.
                                 let scroll = &this.andrew_sess_scroll;
@@ -958,6 +989,9 @@ impl Root {
                                     let page = f32::from(vp);
                                     let new = px((f32::from(scroll.offset().y) + if down { -page } else { page }).clamp(-f32::from(max), 0.0));
                                     scroll.set_offset(point(px(0.), new));
+                                    // work_1fedc37a1c (Cause 2): notify after
+                                    // the sess page jump so it repaints.
+                                    cx.notify();
                                 }
                             }))
                             .child(
@@ -978,8 +1012,12 @@ impl Root {
                             let (thumb_top, thumb_h_raw) = scrollbar_geometry(track, max_off, offset);
                             let overflow = max_off > px(0.);
                             let thumb_h = if overflow { thumb_h_raw } else { px(0.) };
-                            let frac = if overflow { (f32::from(offset) / f32::from(max_off)).clamp(0., 1.) } else { 0. };
-                            let _ = thumb_top;
+                            // work_1fedc37a1c (Cause 3): the old frac =
+                            // (offset / max_off).clamp(0., 1.) was wrong-signed
+                            // (offset is <= 0 while max_off > 0), so it always
+                            // clamped to 0 and the thumb sat pinned at the top;
+                            // scrollbar_geometry's thumb_top is already
+                            // sign-correct and was discarded. Use it directly.
                             div()
                                 .absolute()
                                 .right_0()
@@ -996,11 +1034,24 @@ impl Root {
                                         this.sess_drag = Some((e.position.y, this.andrew_sess_scroll.offset().y));
                                         this.sess_dragging = true;
                                     }))
-                                    .top((track - thumb_h) * frac)
+                                    .top(thumb_top)
                                             .h(thumb_h)
                                             .w(px(6.))
                                             .rounded(px(3.))
-                                            .bg(theme.text_placeholder.opacity(0.55)),
+                                            .bg(theme.text_placeholder.opacity(0.55))
+                                            // work_1fedc37a1c: a 6px thumb is a
+                                            // needle to hit with the cursor; an
+                                            // invisible wider child widens the
+                                            // grab area without changing the look.
+                                            .child(
+                                                div()
+                                                    .absolute()
+                                                    .left(px(-4.))
+                                                    .top(px(0.))
+                                                    .w(px(14.))
+                                                    .h_full()
+                                                    .bg(theme.text_placeholder.opacity(0.))
+                                            ),
                                     )
                                 })
                         },
@@ -1019,8 +1070,10 @@ impl Root {
                     // handle so the scrollbar overlay can read its offset
                     // and show that the panel overflows.
                     .track_scroll(&self.andrew_sess_scroll)
-                            .children(rows),
+                                            .children(rows),
                     ),
+                ),
+            ),
                 ),
             )
             .into_any_element()
