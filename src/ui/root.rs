@@ -8,8 +8,7 @@ use std::time::{Duration, Instant};
 use crate::acp::session::{PendingGate, StatusMark}; // WHY: unused in prod code, used only by the test module (declared-work discipline work_fb464e49b9)
 use gpui::{
     AnyElement, App, ClickEvent, Context, DragMoveEvent, Entity, FocusHandle, Focusable, FontWeight, KeyBinding, Menu,
-    MenuItem, MouseButton, ScrollHandle, SharedString, Subscription, SystemMenuType, Task, Window, actions, div, prelude::*, px,
-};
+    MenuItem, MouseButton, ScrollHandle, SharedString, Subscription, SystemMenuType, Task, Window, actions, div, prelude::*, px, Pixels};
 
 use super::dialogs::{AddDisplayDialog, MonitorPasswordDialog, PowerDialog, AddMachineDialog, ConfirmDialog, DialogEvent, InstallDialog, NewSessionDialog, NewWorkspaceDialog, RenameDialog, RenameTarget};
 use super::terminal::TerminalView;
@@ -698,6 +697,14 @@ pub struct Root {
     /// that more rows exist; the handle's offset drives the visible
     /// scrollbar indicator drawn beside the rows.
     pub(super) andrew_sess_scroll: ScrollHandle,
+    // work_205f452fbe: live drag state for the two interactive scrollbar
+    // overlays (chat transcript + His conversations). (start_y, start_offset)
+    // is captured at thumb mouse-down and consumed by the panel's
+    // on_mouse_move via drag_offset -> ScrollHandle::set_offset.
+    pub(crate) talk_drag: Option<(Pixels, Pixels)>,
+    pub(crate) talk_dragging: bool,
+    pub(crate) sess_drag: Option<(Pixels, Pixels)>,
+    pub(crate) sess_dragging: bool,
     /// The microphone, while Father is talking to Andrew (src/voice.rs).
     /// One at a time: the next press stops it and sends what it heard.
     pub(super) andrew_mic: Option<crate::voice::Mic>,
@@ -1017,6 +1024,10 @@ impl Root {
             andrew_turn_facts: std::collections::HashMap::new(),
             andrew_talk_scroll: ScrollHandle::new(),
             andrew_sess_scroll: ScrollHandle::new(),
+            talk_drag: None,
+            talk_dragging: false,
+            sess_drag: None,
+            sess_dragging: false,
             andrew_mic: None,
             andrew_flight: None,
             andrew_prefill: None,
