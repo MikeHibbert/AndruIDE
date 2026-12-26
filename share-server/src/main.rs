@@ -111,6 +111,11 @@ async fn main() {
     let router = Router::new()
         .route("/", get(home))
         .route("/s", get(page))
+        // WHY (work_088ca0cd4f): serve the chat and work-board pages plus the
+        // shared drillable-activity fragment (work_bc9b713714, no fork).
+        .route("/share/chat.html", get(|| asset("chat.html")))
+        .route("/share/work.html", get(|| asset("work.html")))
+        .route("/share/activity.js", get(|| asset("activity.js")))
         .route("/share/join.js", get(|| asset("join.js")))
         .route("/share/join.css", get(|| asset("join.css")))
         .route("/share/vendor/xterm.js", get(|| asset("vendor/xterm.js")))
@@ -142,6 +147,11 @@ async fn main() {
 fn file(name: &str) -> Option<(&'static [u8], &'static str)> {
     Some(match name {
         "index.html" => (include_bytes!("../web/index.html"), "text/html; charset=utf-8"),
+        // WHY (work_088ca0cd4f): chat.html and work.html share /share/activity.js,
+        // the stacked drillable renderer (work_bc9b713714), no fork.
+        "chat.html" => (include_bytes!("../web/chat.html"), "text/html; charset=utf-8"),
+        "work.html" => (include_bytes!("../web/work.html"), "text/html; charset=utf-8"),
+        "activity.js" => (include_bytes!("../web/activity.js"), "text/javascript; charset=utf-8"),
         "join.js" => (include_bytes!("../web/join.js"), "text/javascript; charset=utf-8"),
         "join.css" => (include_bytes!("../web/join.css"), "text/css; charset=utf-8"),
         "vendor/xterm.js" => (include_bytes!("../web/vendor/xterm.js"), "text/javascript; charset=utf-8"),
