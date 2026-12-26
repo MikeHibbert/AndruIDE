@@ -13,6 +13,16 @@
   .activity.open .chevron { transform: rotate(90deg); }
   .activity .detail { display: none; max-height: 320px; overflow: auto; margin-top: 6px; white-space: pre-wrap; color: #bbb; background: #0d0d0d; padding: 6px; }
   .activity.open .detail { display: block; }
+  /* WHY work_91623bb1f8 (Lesson 23): a waiting-on-you ask is tappable, not
+     just words — the gesture is these buttons; each POSTs the answer to
+     /share/v1/rooms/{room}/questions/{id}/answer and the ask greys out. */
+  .question { border-left: #a63; border-left-width: 3px; border-left-style: solid; padding: 6px 8px; background: #1a1a1a; max-width: 720px; }
+  .question .text { margin-bottom: 6px; white-space: pre-wrap; }
+  .question .answers { display: flex; gap: 8px; }
+  .question button { font: inherit; padding: 4px 14px; background: #234; color: #ddd; border: 1px solid #456; cursor: pointer; }
+  .question button:hover { background: #356; }
+  .question.answered button { cursor: default; opacity: .45; border-color: #234; }
+  .question.answered button.chosen { opacity: 1; background: #356; }
 </style>
 </head>
 <body>
@@ -45,6 +55,46 @@ function toggleActivityEntry(id) {
   el.classList.toggle('open', !open);
   el.querySelector('.detail').hidden = open; // hidden collapses; shown expands
 }
+
+// WHY work_91623bb1f8: a waiting-on-you yes/no renders as two tappable
+// buttons instead of bare words. answerYa/answerNa are the named gestures;
+// each POSTs {answer:'ya'|'na'} to the server's question_answer handler
+// (share-server/src/main.rs POST /share/v1/rooms/{room}/questions/{id}/answer)
+// and on success marks the ask answered so the waiting state resolves.
+function addQuestion(id, room, text) {
+  const stack = document.getElementById('activity-stack');
+  const el = document.createElement('div');
+  el.className = 'question';
+  el.id = 'question-' + id;
+  el.innerHTML =
+    '<div class="text"></div>' +
+    '<div class="answers">' +
+    '<button type="button" onclick="answerYa(\'' + id + '\')">ya</button>' +
+    '<button type="button" onclick="answerNa(\'' + id + '\')">na</button>' +
+    '</div>';
+  el.querySelector('.text').textContent = text; // textContent, never innerHTML: ask text is untrusted
+  el.dataset.room = room;
+  stack.appendChild(el);
+}
+
+async function sendAnswer(id, verdict) {
+  const el = document.getElementById('question-' + id);
+  if (!el || el.classList.contains('answered')) return; // one tap: re-answer is a 409
+  const res = await fetch('/share/v1/rooms/' + encodeURIComponent(el.dataset.room) +
+    '/questions/' + encodeURIComponent(id) + '/answer', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ answer: verdict })
+  });
+  if (!res.ok) return; // leave the ask tappable so the user can retry
+  el.classList.add('answered');
+  el.querySelectorAll('button').forEach(function (b) {
+    b.classList.toggle('chosen', b.textContent === verdict);
+  });
+}
+
+function answerYa(id) { sendAnswer(id, 'ya'); }
+function answerNa(id) { sendAnswer(id, 'na'); }
 </script>
 </body>
 </html>
@@ -54,4 +104,8 @@ function toggleActivityEntry(id) {
 addActivity('t1', 'Edit src/main.rs +12 -3', '+12/-3 hunks applied to src/main.rs\n(patch body, scrollable when long)');
 addActivity('c1', 'Thought: planning the tool sequence', 'Full thinking text shown only when drilled open.');
 addActivity('c2', 'cargo check -p andruide', '$ cargo check -p andruide\n    Finished dev [unoptimized] target(s) in 0.01s');
+// Sample waiting-on-you ask (work_91623bb1f8): the ya/na gesture is provable
+// without a live session. Buttons POST to the answer endpoint; without the
+// server up the fetch fails and the ask stays tappable (honest failure mode).
+addQuestion('q-sample', 'sample-room', 'Shall one continue?');
 </script>
