@@ -170,7 +170,20 @@ mod tests {
         assert!(news.len() == 1 && news[0].needs_approval);
 
         // First-sight completed item is history, not news. A vanished item
-        // withdraws.
+        // withdraws. Each call polls the full board, as the watcher does,
+        // so the seen-history accumulates.
+        let board = vec![
+            item("w1", "completed", Some("run_abc")),
+            item("w2", "blocked", None),
+            item("w3", "failed", None),
+        ];
+        let (news, gone) = decide_notices(&mut seen, &[board[0].clone()]);
+        assert!(news.is_empty(), "first-sight completed is history");
+        let (news, _gone) = decide_notices(&mut seen, &board[..2]);
+        assert!(news.len() == 1 && news[0].needs_approval, "redo-breaker stall raises");
+        let (news, _gone) = decide_notices(&mut seen, &board);
+        assert!(news.len() == 1 && news[0].needs_approval, "failed raises");
+        // All previously seen items dropped off the board at once.
         let (news, gone) = decide_notices(&mut seen, &[item("w4", "completed", None)]);
         assert!(news.is_empty());
         assert_eq!(gone.len(), 3);
